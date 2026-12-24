@@ -24,6 +24,7 @@ import SandboxMenu from "./SandboxMenu";
 import Settings from "./Settings";
 import Setup from "./Setup";
 import T3SwitchGuide from "./T3SwitchGuide";
+import Usage from "./Usage";
 import type { AdeId, AppState, ErrorView, SandboxView } from "./types";
 
 /** repos: the repo picker of Paradev's repo step on sandbox `id`, opened from the list or its details (`from`). */
@@ -31,6 +32,7 @@ type View =
   | { name: "list" }
   | { name: "new" }
   | { name: "settings" }
+  | { name: "usage" }
   | { name: "orbs" }
   | { name: "details"; id: string }
   | { name: "repos"; id: string; from: "list" | "details" };
@@ -385,6 +387,8 @@ function Popover({ state, pending, onPending, agents, setAgents, picker, tip, st
         ? "New sandbox"
         : current.name === "settings"
           ? "Settings"
+          : current.name === "usage"
+            ? "Usage"
           : current.name === "orbs"
             ? "Amp orbs"
           : current.name === "repos"
@@ -422,6 +426,8 @@ function Popover({ state, pending, onPending, agents, setAgents, picker, tip, st
     body = <NewSandbox state={state} run={run} mode={mode} onConnect={connect} onCreate={create} onBack={back} />;
   } else if (current.name === "settings") {
     body = <Settings state={state} run={run} onOrbs={() => go({ name: "orbs" })} />;
+  } else if (current.name === "usage") {
+    body = <Usage key={state.orgId} state={state} />;
   } else if (current.name === "orbs") {
     body = <AmpOrbs state={state} run={run} />;
   } else if (current.name === "repos" && sandbox) {
@@ -457,6 +463,7 @@ function Popover({ state, pending, onPending, agents, setAgents, picker, tip, st
         menuFor={menu?.id ?? null}
         onNew={() => go({ name: "new" })}
         onSettings={() => go({ name: "settings" })}
+        onUsage={() => go({ name: "usage" })}
         onOrbs={() => go({ name: "orbs" })}
         onOpen={open}
         onConnect={connect}

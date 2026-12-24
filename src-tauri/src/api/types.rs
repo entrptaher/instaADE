@@ -312,18 +312,104 @@ impl DeviceStart {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageLimits {
     #[serde(default)]
     pub max_machines: Option<i64>,
+    #[serde(default)]
+    pub max_snapshots: Option<i64>,
+    #[serde(default, rename = "maxStoredGiB")]
+    pub max_stored_gib: Option<f64>,
+    /// The limits above that do not apply. Each is still sent, as 0.
+    #[serde(default)]
+    pub unlimited: Option<Vec<String>>,
 }
 
 /// Answer to `GET /v1/usage`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Usage {
     #[serde(default)]
     pub limits: UsageLimits,
     #[serde(default)]
     pub org: Option<OrgRef>,
+    #[serde(default)]
+    pub machines: i64,
+    #[serde(default)]
+    pub snapshots: i64,
+    #[serde(default, rename = "allocatedDiskGiB")]
+    pub allocated_disk_gib: Option<f64>,
+    /// None also when it does not read: a create needs only `limits`, and must not fail for it.
+    #[serde(default, deserialize_with = "or_none")]
+    pub cost: Option<OrgCost>,
+}
+
+fn or_none<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<OrgCost>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
+}
+
+/// A workspace's cost this calendar month (UTC), as the server's hourly rating priced it.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrgCost {
+    pub period_start: DateTime<Utc>,
+    #[serde(default)]
+    pub rated_until: Option<DateTime<Utc>>,
+    #[serde(rename = "costUSD")]
+    pub cost_usd: f64,
+    #[serde(default, rename = "allowanceUSD")]
+    pub allowance_usd: f64,
+    #[serde(default, rename = "overageUSD")]
+    pub overage_usd: f64,
+    /// vCPUs and memory.
+    #[serde(default, rename = "runtimeUSD")]
+    pub runtime_usd: f64,
+    #[serde(default, rename = "gpuUSD")]
+    pub gpu_usd: f64,
+    #[serde(default, rename = "macosUSD")]
+    pub macos_usd: f64,
+    #[serde(default, rename = "storageUSD")]
+    pub storage_usd: f64,
+    #[serde(default, rename = "egressUSD")]
+    pub egress_usd: f64,
+    #[serde(default, rename = "creditsUSD")]
+    pub credits_usd: f64,
+    #[serde(default)]
+    pub credits_expire_at: Option<DateTime<Utc>>,
+    #[serde(default, rename = "allocatedDiskGiB")]
+    pub allocated_disk_gib: f64,
+    #[serde(default)]
+    pub free_sandbox_hours: f64,
+}
+
+/// What one sandbox used in the window, at list prices.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineUsage {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, rename = "computeUSD")]
+    pub compute_usd: f64,
+    #[serde(default, rename = "gpuUSD")]
+    pub gpu_usd: f64,
+    #[serde(default, rename = "diskUSD")]
+    pub disk_usd: f64,
+    #[serde(default, rename = "egressUSD")]
+    pub egress_usd: f64,
+    #[serde(default)]
+    pub running_seconds: i64,
+    #[serde(default)]
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+/// Answer to `GET /v1/usage/machines`: one page.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+pub struct MachineUsageList {
+    #[serde(default)]
+    pub machines: Vec<MachineUsage>,
+    /// All pages.
+    #[serde(default)]
+    pub total: i64,
 }

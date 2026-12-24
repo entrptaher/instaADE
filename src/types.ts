@@ -40,6 +40,53 @@ export interface OrgView {
   personal: boolean;
 }
 
+/** What a workspace used this month (`usage.rs`). USD. */
+export interface UsageView {
+  orgId: string;
+  /** null: the server did not say. */
+  cost: UsageCost | null;
+  sandboxes: UsageCount;
+  snapshots: UsageCount;
+  /** The disks of every sandbox, in GiB. */
+  disk: UsageCount;
+  /** The highest cost first, at list prices. null: that read failed. */
+  bySandbox: SandboxCost[] | null;
+  /** Sandboxes of this month that bySandbox leaves out. */
+  more: number;
+}
+
+export interface UsageCost {
+  monthStart: string;
+  ratedUntil: string | null;
+  total: number;
+  /** What the plan includes, and what the month went over it. */
+  included: number;
+  over: number;
+  compute: number;
+  gpu: number;
+  mac: number;
+  disk: number;
+  traffic: number;
+  other: number;
+  credits: number;
+  creditsExpire: string | null;
+  freeHours: number;
+}
+
+/** max null: no limit. */
+export interface UsageCount {
+  used: number;
+  max: number | null;
+}
+
+export interface SandboxCost {
+  id: string;
+  name: string | null;
+  usd: number;
+  runningSeconds: number;
+  deleted: boolean;
+}
+
 /** A sandbox of Amp orbs: the always-on provider, or an orb that runs one Amp thread. */
 export type SandboxRole = "ampOrbProvider" | "ampOrb";
 

@@ -9,7 +9,7 @@ import type { Mode } from "./ades";
 import { AGENTS, agentKey, BUSY, cap, isAsleep, Line, openExternal, StateDot, stateLabel, thisComputer } from "./common";
 import type { AgentCache, OnAgentStatus, Run } from "./common";
 import { GitHubStep } from "./GitHubSignIn";
-import { ExternalLink, Gear, Plus } from "./icons";
+import { ExternalLink, Gauge, Gear, Plus } from "./icons";
 import pauseIcon from "./assets/machine-card/pause.svg";
 import dotsIcon from "./assets/machine-card/dots.svg";
 import runningIcon from "./assets/machine-card/status.svg";
@@ -250,11 +250,12 @@ interface Props extends ListActions {
   menuFor: string | null;
   onNew: () => void;
   onSettings: () => void;
+  onUsage: () => void;
 }
 
 export default function SandboxList(props: Props) {
   const { header, showHero = false, state, run, mode, agents, pending, menuFor } = props;
-  const { onNew, onSettings, onConnect } = props;
+  const { onNew, onSettings, onUsage, onConnect } = props;
   const offered = updateOffered(state.update);
   const p = state.progress;
   const showPending = p !== null && !state.sandboxes.some((s) => s.id === p.machineId);
@@ -336,6 +337,9 @@ export default function SandboxList(props: Props) {
           <img src={unfold} alt="" />
         </SelectMenu>}
         <div className="workspace-actions">
+          <button className="icon-btn hd" aria-label={`Usage of ${workspaceName}`} title="Usage" onClick={onUsage}>
+            <Gauge />
+          </button>
           <button
             className="icon-btn hd"
             aria-label="Open InstaBox dashboard"

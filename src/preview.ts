@@ -2,7 +2,7 @@ import fixture from "./fixtures/state.json";
 import { stepShows } from "./ades";
 import type { Mode } from "./ades";
 import { modeKey, tipKey } from "./mode";
-import type { AdeId, AdeView, AppState, ErrorView, GitHubRepo, GithubView, NextStepView, OrbsView, ProgressView, ProviderStatus, SandboxView } from "./types";
+import type { AdeId, AdeView, AppState, ErrorView, GitHubRepo, GithubView, NextStepView, OrbsView, ProgressView, ProviderStatus, SandboxView, UsageView } from "./types";
 
 const SIGNED_OUT: Omit<GithubView, "sandboxId"> = { status: "signedOut", login: null, code: null, url: null, copied: false, commitsAs: null, later: false };
 const SAMPLE_CODE = "4F2A-91BC";
@@ -245,6 +245,30 @@ const emitPreview = () => { for (const cb of listeners) cb(structuredClone(state
 
 // ---- a fake GitHub sign-in: a sample code, then a sample account a few seconds later ----
 
+/** Sample numbers for the Usage screen: `?usage=over` is a month beyond what the plan includes. */
+function sampleUsage(orgId: string): UsageView {
+  const over = query?.get("usage") === "over";
+  const now = new Date();
+  const free = state.orgs.find((o) => o.id === orgId)?.tier === "free";
+  const bySandbox = state.sandboxes.map((s, i) => ({ id: s.id, name: s.name, usd: free ? 0 : 6.2 / (i + 1) ** 1.4, runningSeconds: Math.round(260_000 / (i + 1)), deleted: false }));
+  bySandbox.splice(2, 0, { id: "preview-gone", name: "old-prototype", usd: free ? 0 : 2.05, runningSeconds: 41_000, deleted: true });
+  return {
+    orgId,
+    cost: {
+      monthStart: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString(),
+      ratedUntil: new Date(Math.floor(Date.now() / 3_600_000) * 3_600_000).toISOString(),
+      total: free ? 0 : over ? 27.4 : 13.86, included: free ? 0 : 20, over: over && !free ? 7.4 : 0,
+      compute: free ? 0 : over ? 22.05 : 8.51, gpu: free ? 0 : 4.59, mac: 0, disk: free ? 0 : 0.62, traffic: free ? 0 : 0.14, other: 0,
+      credits: 0, creditsExpire: null, freeHours: free ? bySandbox.reduce((h, s) => h + s.runningSeconds / 3600, 0) : 0,
+    },
+    sandboxes: { used: state.sandboxes.length, max: free ? Math.max(10, state.sandboxes.length) : null },
+    snapshots: { used: 4, max: free ? 5 : null },
+    disk: { used: 140, max: free ? 200 : 1024 },
+    bySandbox,
+    more: 0,
+  };
+}
+
 /** How long the fake sign-in waits for "Authorize", and Cancel of each one that waits. */
 const AUTHORIZE_MS = 8000;
 const cancels = new Map<string, () => void>();
@@ -463,6 +487,7 @@ export async function invokePreview(command: string, args: Record<string, unknow
       throw { kind: "other", message: `Paradev needs git's name and email on ${name} for a session. ${fix}` };
     }
     case "ssh_command": return "ssh preview@example.invalid";
+    case "get_usage": await new Promise((r) => setTimeout(r, 400)); return sampleUsage(String(args.orgId));
     case "sign_in": await previewSignIn(); break;
     case "sign_out": previewSignOut(String(args.account)); break;
     case "switch_account": showAccount(String(args.account)); break;
