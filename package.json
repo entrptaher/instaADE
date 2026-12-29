@@ -9,6 +9,7 @@
     "build": "tsc && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "preview:local": "bun tauri build --debug --bundles app --no-sign --config src-tauri/tauri.preview.conf.json && /usr/bin/python3 scripts/sign-local-preview.py",
     "tauri": "tauri"
   },
   "dependencies": {

@@ -114,6 +114,14 @@ InstaADE was called Instabox until v0.1.6. The bundle identifier `sh.instabox.br
 
 ## Preview builds
 
+### Local macOS development
+
+Run `bun run preview:local --init` on first setup, then `bun run preview:local` for later builds. This signs the debug bundle in `src-tauri/target/debug/bundle/macos` without installing or launching it. The first run creates a local code-signing certificate called **InstaADE Local Preview** in your login keychain. macOS may ask to let `codesign` use its private key. The certificate is for this Mac only. It grants no system trust and has no role in publishing builds.
+
+The signer checks both the Preview identifier and the certificate fingerprint. A missing or ambiguous identity stops signing. Reuse the same identity so that Keychain can recognize a new build. Moving from an ad-hoc build or a different certificate can prompt once per saved item. Let any pending prompts finish before quitting Preview for an update. Run the installed bundle from `~/Applications`.
+
+### Pull request previews
+
 A pull request can get a signed InstaADE Preview, which installs next to InstaADE with its own sign-in (identifier `sh.instabox.bridge.preview`).
 
 1. Add the `preview-build` label. The pull request's author must be in `.github/PREVIEW_AUTHORS`.
