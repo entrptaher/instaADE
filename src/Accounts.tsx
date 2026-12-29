@@ -192,13 +192,13 @@ function Switches({ accounts, run }: { accounts: AccountView[]; run: Run }) {
 export function StartingExits({ state, run }: { state: Accounts; run: Run }) {
   const others = state.accounts.filter((a) => a.id !== state.accountId && a.status !== "starting");
   return (
-    <div className="setup starting" data-tauri-drag-region>
-      <div className="sign-in">
+    <div className="sign-in starting" data-tauri-drag-region>
+      {!state.linkedDev && (
         <p className="sign-in-code" role="status">
           InstaADE waits for the keychain to {signThemIn(state)}.
         </p>
-        <Switches accounts={others} run={run} />
-      </div>
+      )}
+      <Switches accounts={others} run={run} />
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { AccountSwitcher } from "./Accounts";
 import { AdeMissing } from "./AdeCards";
 import { AdeBadge, adeName, connectedHere, hasAde, localAde } from "./ades";
 import type { Mode } from "./ades";
-import { AGENTS, agentKey, BUSY, cap, isAsleep, Line, openExternal, StateDot, stateLabel, thisComputer } from "./common";
+import { AGENTS, agentKey, BUSY, cap, isAsleep, Line, Loading, openExternal, StateDot, stateLabel, thisComputer } from "./common";
 import type { AgentCache, OnAgentStatus, Run } from "./common";
 import { GitHubStep } from "./GitHubSignIn";
 import { ExternalLink, Gear, Plus } from "./icons";
@@ -241,6 +241,7 @@ function FirstSandbox({ state, mode, onNew }: { state: AppState; mode: Mode; onN
 interface Props extends ListActions {
   /** The main header and the banners, drawn above the sandbox heading. */
   header: ReactNode;
+  loading: boolean;
   showHero?: boolean;
   state: AppState;
   run: Run;
@@ -290,8 +291,9 @@ export default function SandboxList(props: Props) {
             {heading}
           </>
         )}
-        {empty ? (
-          // Until the account is known, its sandboxes are too: nothing is said about none.
+        {empty && props.loading ? (
+          <Loading label="Loading sandboxes" />
+        ) : empty ? (
           state.login !== null && <FirstSandbox state={state} mode={mode} onNew={onNew} />
         ) : (
           <>

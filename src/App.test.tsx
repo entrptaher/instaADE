@@ -1268,21 +1268,57 @@ test("sign-in screen shows the device code", async () => {
 const launching: Partial<AppState> = { signedIn: false, login: null, starting: true };
 const signInButton = () => screen.queryByRole("button", { name: "Sign in with GitHub" });
 
+test("a failed initial read can be retried without losing live updates", async () => {
+  let attempt = 0;
+  show({}, [], { get_state: () => {
+    if (++attempt === 1) throw new Error("Desktop unavailable");
+    return { ...sample, ...launching, linkedDev: true };
+  } });
+  expect(screen.getByRole("progressbar", { name: "Opening InstaADE" })).toBeTruthy();
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByRole("progressbar", { name: "Connecting to Preview" })).toBeTruthy();
+  expect(screen.queryByText(/waits for the keychain/)).toBeNull();
+  act(() => emit({ ...sample, sandboxes: [box] }));
+  expect(await screen.findByText("dev-1")).toBeTruthy();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
 test("a launch with a saved sign-in never shows the sign-in: the signed-in view once it is read, then the list", async () => {
   const { state } = show(launching);
   await waitFor(() => expect(calls("get_state")).toHaveLength(1));
   await act(async () => {});
   expect(signInButton()).toBeNull();
+  expect(screen.getByRole("progressbar", { name: "Opening InstaADE" })).toBeTruthy();
   // A keychain that answers late: the apps on this computer are found first.
   act(() => emit({ ...state, ades: [t3Ade, cmuxAde] }));
   expect(signInButton()).toBeNull();
   // The session is in place before the account and the sandboxes are read.
   act(() => emit({ ...state, signedIn: true, starting: false }));
   expect(await screen.findByRole("button", { name: /Switch ADE/ })).toBeTruthy();
+  const loading = screen.getByRole("progressbar", { name: "Loading sandboxes" });
+  expect(loading.hasAttribute("aria-valuenow")).toBe(false);
+  expect(loading.closest(".main-scroll")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Settings" })).toBeTruthy();
   expect(signInButton()).toBeNull();
   act(() => emit({ ...sample, sandboxes: [box] }));
   expect(await screen.findByText("dev-1")).toBeTruthy();
+  expect(screen.queryByRole("progressbar")).toBeNull();
   expect(signInButton()).toBeNull();
+});
+
+test("the initial wait ends on a failed lookup or a confirmed empty workspace", async () => {
+  picked("instabox");
+  const { state } = show({ login: null, linkedDev: true });
+  expect(await screen.findByRole("progressbar", { name: "Loading sandboxes" })).toBeTruthy();
+  act(() => emit({ ...state, error: { kind: "other", message: "Workspace unavailable" } }));
+  expect(screen.getByText("Workspace unavailable")).toBeTruthy();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.queryByText("Create your first sandbox")).toBeNull();
+  act(() => emit({ ...state, login: "alex" }));
+  expect(await screen.findByText("Create your first sandbox")).toBeTruthy();
+  expect(screen.queryByRole("progressbar")).toBeNull();
 });
 
 test("a launch with no saved sign-in, or one that does not read, shows the sign-in once the back end says so", async () => {

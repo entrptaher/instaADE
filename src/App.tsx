@@ -5,7 +5,7 @@ import { adeSwitched, connectSandbox, createSandbox, deleteSandbox, getState, hi
 import AdePicker from "./AdePicker";
 import AmpOrbs, { OrbSandboxDetails, orbsProvider } from "./AmpOrbs";
 import type { Mode } from "./ades";
-import { agentKey, focusLost } from "./common";
+import { agentKey, focusLost, Loading } from "./common";
 import type { AgentCache, OnAgentStatus } from "./common";
 import Details from "./Details";
 import ErrorNotice from "./ErrorNotice";
@@ -55,6 +55,12 @@ export const t3Leftover = (name: string) => `T3 Code still lists ${name}. In T3 
  */
 export default function App({ showHero = false }: { showHero?: boolean }) {
   const [state, setState] = useState<AppState | null>(null);
+  const [startupFailed, setStartupFailed] = useState(false);
+  const readInitialState = useCallback(() => {
+    setStartupFailed(false);
+    // A live update may have arrived while the initial read was in flight.
+    getState().then((s) => setState((cur) => cur ?? s), () => setStartupFailed(true));
+  }, []);
   // The last create of each account, by account, so its row has its name again after a switch
   // there and back.
   const [creates, setCreates] = useState<Record<string, PendingCreate>>({});
@@ -69,12 +75,12 @@ export default function App({ showHero = false }: { showHero?: boolean }) {
     // A state that comes late, such as one from before a switch, is dropped.
     const take = (s: AppState) => setState((cur) => (cur && s.seq < cur.seq ? cur : s));
     onState(take).then((u) => (gone ? u() : (off = u)));
-    getState().then((s) => setState((cur) => cur ?? s), () => {});
+    readInitialState();
     return () => {
       gone = true;
       off?.();
     };
-  }, []);
+  }, [readInitialState]);
 
   const account = state?.accountId ?? "";
   // The control the user switched with went with its screen. The keyboard goes on from the account
@@ -88,6 +94,17 @@ export default function App({ showHero = false }: { showHero?: boolean }) {
       document.querySelector<HTMLElement>(".account-picker, .setup .sign-in button, .pick-ade-list [aria-checked='true']")?.focus();
     }
   }, [account]);
+
+  if (!state && startupFailed) {
+    return (
+      <main className="popover">
+        <div className="loading-center">
+          <span role="alert">Couldn’t load InstaADE.</span>
+          <button className="btn" onClick={readInitialState}>Try again</button>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <Popover
@@ -281,14 +298,13 @@ function Popover({ state, pending, onPending, agents, setAgents, picker, tip, st
     if (menuGone) setMenu(null);
   }, [menuGone]);
 
-  // Until the back end has read the saved sign-in, such as at the restart after an update, the
-  // popover stays empty: signedIn is not known yet, so the sign-in would flash. An account whose
-  // sign-in takes long, such as while the keychain asks the user, says so and leaves a way to the
-  // others.
+  // Show progress until the saved session is known without flashing the sign-in screen.
   if (!state || state.starting) {
     return (
       <main className="popover" ref={root} onClickCapture={onClickCapture}>
-        {state && <StartingExits state={state} run={run} />}
+        <Loading label={state?.linkedDev ? "Connecting to Preview" : "Opening InstaADE"}>
+          {state && <StartingExits state={state} run={run} />}
+        </Loading>
       </main>
     );
   }
@@ -449,6 +465,7 @@ function Popover({ state, pending, onPending, agents, setAgents, picker, tip, st
     body = (
       <SandboxList
         header={<>{header}{banners}</>}
+        loading={state.login === null && !showError}
         showHero={showHero}
         state={state}
         run={run}

@@ -40,6 +40,19 @@ export function StateDot({ state }: { state: ViewState }) {
   return <span className={`dot ${state}`} aria-hidden="true" />;
 }
 
+/** An indeterminate wait. The server doesn't report a completion percentage. */
+export function Loading({ label, children }: { label: string; children?: ReactNode }) {
+  return (
+    <div className="loading-center">
+      <span aria-hidden="true">{label}…</span>
+      <div className="bar indeterminate" role="progressbar" aria-label={label}>
+        <span />
+      </div>
+      {children}
+    </div>
+  );
+}
+
 export const AGENTS: { id: Agent; label: string }[] = [
   { id: "claude", label: "Claude Code" },
   { id: "codex", label: "Codex" },
