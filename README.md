@@ -65,9 +65,34 @@ You need macOS, Windows (x64), or Linux (x64 or arm64), an [instabox](https://in
 
 ## Use InstaADE in a terminal
 
-In **Settings → Command line**, click **Add to PATH**. InstaADE installs the bundled `instaade` command in `~/.local/bin` for your user. Open a new terminal and try `instaade profile help`. On macOS and Linux, if PATH changed, **Copy command** lets you use it in an open terminal too.
+In **Settings → Command line**, click **Add to PATH**. The app installs the bundled `instaade` command in `~/.local/bin`. Open a new terminal. If PATH changed on macOS or Linux, **Copy command** lets you use the same terminal. Settings detects an existing command and offers **Update CLI** for an older copy it installed.
 
-Sandbox commands use the [instabox CLI](https://instabox.sh/docs/quickstart). For example, `instaade ls` uses your usual instabox login. For a separate login, run `instaade profile login work`, then `instaade --profile work ls`. The installer leaves your logins, SSH settings and any existing `instabox` command alone. After an app update, **Update CLI** appears here if the bundled command has changed.
+Keep the desktop app open to use its sign-ins. Install the [instabox CLI](https://instabox.sh/docs/quickstart) for sandbox commands.
+
+```sh
+instaade accounts
+instaade ls --all
+instaade ls --all --org engineering --json
+instaade --profile alex@example.com ls
+instaade profile link work alex@example.com
+instaade --profile work ssh dev-1
+```
+
+**Follow the account menu** lets you choose which new terminal commands use the account on screen.
+
+- **Neither command** keeps your usual CLI login.
+- **instaade only** makes `instaade` follow the dropdown. Plain `instabox` keeps its own login.
+- **instaade and instabox** asks before adding a function to your zsh, Bash or fish startup file. Open a new terminal once. The function checks the setting on each call and passes straight through when disabled. Use `command instabox` to bypass it. A custom `XDG_CONFIG_HOME`, an API key or a custom server also bypasses the function.
+
+You can pin `instaade` with `instaade profile use work`, follow the app with `instaade profile use @desktop` or go back with `instaade profile use @default`. Explicit `--profile` takes precedence over `INSTAADE_PROFILE` and the saved choice. `instaade profile ls` shows profiles, including desktop accounts. Use `instaade profile login personal` for an independent CLI sign-in that also works with the app closed. A desktop link uses the running app for sandbox and workspace queries and sandbox actions. Use the native CLI login for account administration and key management.
+
+```sh
+instaade --profile personal headless up chat-1 --org engineering
+instaade --profile personal headless exec chat-1 -- pwd
+instaade --profile personal headless down chat-1
+```
+
+Headless keys belong to their saved account and workspace. A missing or conflicting allocation stops the operation. `down` suspends the sandbox. Permanent removal requires `rm KEY --yes`. The Git check looks for local edits and unpublished commits under the home directory and /data. Back up any other files yourself before deleting. `--force` bypasses the Git check.
 
 ## Several accounts
 

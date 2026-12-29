@@ -20,6 +20,10 @@ Read this before you change the code, open a pull request, build a preview or cu
 
 **Settings → Command line** (`CliSection.tsx`, `cli_install.rs`) installs the embedded executable on demand. The app saves its digest in the app config folder so **Update CLI** can recognize its own copy. The PATH check uses a fresh shell because the desktop process can inherit a different PATH. The installer appends a guarded entry only where needed in zsh, Bash, fish or sh startup files. On Windows it updates the current user's Path. The browser preview simulates this action in memory.
 
+**Account selection** uses `crates/instaade/src/shared.rs` for the desktop and CLI protocol and `selection.json`. `cli_bridge.rs` accepts local requests through an owner-only Unix socket (on Windows, a loopback listener with a random per-launch nonce). A command opens a private control connection for a verified user ID. Its `instabox` subprocess gets a temporary loopback URL and local key. The desktop sends approved API requests through the original session, and closes the listener when the CLI exits. The proxy rejects browser origins, redirects, account management and credential endpoints. The app never moves or links the standard instabox config folder. A desktop account has a stable home for SSH files under `~/.config/instaade/accounts/<user_id>`. Standalone CLI profiles keep their own sign-ins under `profiles/<name>`.
+
+For a local integration test set `INSTAADE_TEST_CLI` to a native instabox executable and run `cargo test cli_bridge_routes` in `src-tauri`. The in-process mock supplies the two accounts. With the variable unset the test uses its own temporary executable.
+
 The UI never calls the instabox API itself. Every action on a sandbox, the account or this computer is a Rust command, and is tested in Rust. The UI owns what it shows, such as the picked ADE, and is tested with Vitest.
 
 ## Accounts

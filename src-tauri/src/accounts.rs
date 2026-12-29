@@ -638,6 +638,46 @@ impl Accounts {
         }
     }
 
+    /// Capture the selected account and each verified identity in one lock acquisition.
+    /// Never use the position or the local slot name as a cloud account ID.
+    pub(crate) fn cli_accounts(&self) -> Vec<(crate::cli_shared::Account, Option<Client>)> {
+        let g = self.lock();
+        g.slots
+            .iter()
+            .filter(|s| !s.blank())
+            .filter_map(|s| {
+                let glance = s.core.glance();
+                let (user_id, login) = glance
+                    .user
+                    .clone()
+                    .or_else(|| Some((s.user?, s.login.clone()?)))?;
+                let client =
+                    if !s.leaving && !s.unsure() && glance.signed_in && glance.user.is_some() {
+                        s.core.current_client()
+                    } else {
+                        None
+                    };
+                let orgs = s
+                    .core
+                    .state()
+                    .orgs
+                    .into_iter()
+                    .map(|o| (o.id, o.name))
+                    .collect();
+                Some((
+                    crate::cli_shared::Account {
+                        user_id,
+                        login,
+                        selected: g.shown == s.id,
+                        signed_in: client.is_some(),
+                        orgs,
+                    },
+                    client,
+                ))
+            })
+            .collect()
+    }
+
     /// The accounts for the T3 proxies, which serve the sandboxes of all of them.
     pub fn for_proxies(&self) -> AccountSource {
         let me = self.me.clone();
@@ -2011,6 +2051,102 @@ pub(crate) mod tests {
         // And the list is saved now, with no secret in it.
         let file = std::fs::read_to_string(c.file()).unwrap();
         assert!(file.contains("alex") && !file.contains("at-alex"), "{file}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cli_bridge_routes_two_sign_ins_without_switching_the_real_cli() {
+        use std::os::unix::fs::PermissionsExt;
+        let c = Computer::new().await;
+        let a = c.two().await;
+        let home = c.dir.path();
+        let config = home.join("cli");
+        let task = tokio::spawn({
+            let config = config.clone();
+            let a = a.clone();
+            async move { crate::cli_bridge::listen(&config, a).await.unwrap() }
+        });
+        until("desktop command socket", || {
+            config.join("desktop.sock").exists()
+        })
+        .await;
+        let wrapper = home.join("instaade");
+        std::fs::write(&wrapper, include_bytes!(env!("INSTAADE_BUNDLED_CLI"))).unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let fake = home.join("instabox");
+        std::fs::write(&fake,r#"#!/bin/sh
+[ -n "$INSTABOX_API_KEY" ] || exit 3
+case "$1" in
+  whoami) path=me ;;
+  ls) path=machines ;;
+  *) exit 2 ;;
+esac
+curl -fsS -H "X-Api-Key: $INSTABOX_API_KEY" "$INSTABOX_SERVER/v1/$path" | python3 -c 'import json,sys; v=json.load(sys.stdin); print(json.dumps(v.get("machines",v)))'
+"#).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Also exercise the real CLI against this in-process server when supplied locally.
+        let bin = std::env::var_os("INSTAADE_TEST_CLI")
+            .map(PathBuf::from)
+            .unwrap_or(fake);
+        let invoke = |args: &[&str]| {
+            let mut cmd = tokio::process::Command::new(&wrapper);
+            cmd.env_clear()
+                .env("PATH", "/usr/bin:/bin:/usr/local/bin")
+                .env("HOME", home)
+                .env("INSTAADE_CONFIG_HOME", &config)
+                .env("INSTAADE_INSTABOX_BIN", &bin)
+                .env("INSTABOX_NO_TELEMETRY", "1")
+                .env("INSTABOX_NO_UPDATE_CHECK", "1")
+                .args(args);
+            async move {
+                let out = cmd.output().await.unwrap();
+                assert!(
+                    out.status.success(),
+                    "{:?}",
+                    String::from_utf8_lossy(&out.stderr)
+                );
+                if out.stdout.starts_with(b"personal uses ") {
+                    return serde_json::Value::Null;
+                }
+                serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+            }
+        };
+        invoke(&["profile", "link", "personal", "bo"]).await;
+        let rows = invoke(&["ls", "--all", "--json"]).await;
+        assert_eq!(rows.as_array().unwrap().len(), 2);
+        assert_eq!(rows[0]["id"], "m-alex");
+        assert_eq!(rows[1]["id"], "m-bo");
+        crate::cli_shared::Selection {
+            follow: true,
+            ..Default::default()
+        }
+        .save(&config)
+        .unwrap();
+        assert_eq!(invoke(&["whoami", "--json"]).await["login"], "bo");
+        a.switch(MAIN).await.unwrap();
+        assert_eq!(invoke(&["whoami", "--json"]).await["login"], "alex");
+        assert_eq!(
+            invoke(&["--profile", "@desktop", "ls", "--json"]).await[0]["id"],
+            "m-alex"
+        );
+        assert_eq!(
+            invoke(&["--profile", "personal", "whoami", "--json"]).await["login"],
+            "bo"
+        );
+        crate::cli_shared::Selection {
+            follow: true,
+            shell: true,
+            profile: None,
+        }
+        .save(&config)
+        .unwrap();
+        assert_eq!(
+            invoke(&["--as-instabox", "whoami", "--json"]).await["login"],
+            "alex"
+        );
+        assert!(!home.join(".config/instabox").exists());
+        assert!(c.world.0.lock().unwrap().logged_out.is_empty());
+        task.abort();
     }
 
     #[tokio::test]

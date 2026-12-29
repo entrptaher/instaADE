@@ -2254,3 +2254,20 @@ ul.group {
   align-items: flex-start;
   gap: 6px;
 }
+
+.cli-selection {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 10px;
+}
+.cli-selection select {
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  padding: 5px 6px;
+}
+.cli-selection .row-buttons { justify-content: flex-end; }

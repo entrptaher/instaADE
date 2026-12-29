@@ -4,7 +4,10 @@ pub mod agents;
 pub mod api;
 pub mod app;
 pub mod auth;
+mod cli_bridge;
 mod cli_install;
+#[path = "../../crates/instaade/src/shared.rs"]
+mod cli_shared;
 pub mod clipboard;
 pub mod commands;
 pub mod connected;
@@ -244,6 +247,7 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move { hub.start_saved().await });
             }
             app.manage(accounts.clone());
+            cli_bridge::start(accounts.clone());
             let updates = Arc::new(Updater::new(
                 handle.package_info().version.clone(),
                 updater::enabled(&app.config().identifier, release),
@@ -338,6 +342,8 @@ pub fn run() {
             commands::add_mcp,
             commands::set_start_at_login,
             commands::cli_status,
+            commands::cli_selection,
+            commands::set_cli_selection,
             commands::install_cli,
             commands::trash_old_app,
             commands::dismiss_old_app,

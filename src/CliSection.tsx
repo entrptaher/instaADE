@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { cliStatus, installCli, toErrorView } from "./api";
+import { cliSelection, setCliSelection, cliStatus, installCli, toErrorView } from "./api";
 import { copyText, openExternal } from "./common";
 import { Check, Copy, Terminal } from "./icons";
-import type { CliStatus } from "./types";
+import type { CliSelection, CliStatus } from "./types";
 
 type View = CliStatus | { state: "checking" | "installing" } | { state: "failed"; message: string };
 
@@ -14,7 +14,8 @@ function description(view: View) {
     case "update": return "Install the CLI included with this version of InstaADE.";
     case "needsPath": return "Installed in ~/.local/bin. Add it to your shell’s PATH.";
     case "failed": return view.message;
-    case "ready": return "Try instaade profile help in a new terminal.";
+    case "external": return "Found " + view.path + ". Managed outside this app.";
+    case "ready": return "Run instaade accounts or instaade ls --all.";
   }
 }
 
@@ -65,7 +66,7 @@ export default function CliSection() {
               {description(view)}
             </span>
           </div>
-          {view.state === "ready" ? (
+          {view.state === "ready" || view.state === "external" ? (
             <span className="ok"><Check /> On PATH</span>
           ) : (
             <button className="btn sm" disabled={view.state === "checking" || view.state === "installing"} onClick={install}>
@@ -73,6 +74,7 @@ export default function CliSection() {
             </button>
           )}
         </div>
+        {view.state === "ready" && <FollowChoice />}
         {activate && (
           <div className="group-row cli-row">
             <span className="small muted">Already in a terminal? Paste this command there.</span>
@@ -90,5 +92,69 @@ export default function CliSection() {
         )}
       </div>
     </section>
+  );
+}
+
+function FollowChoice() {
+  const [choice, setChoice] = useState<CliSelection | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const canHook = !navigator.userAgent.includes("Windows");
+  useEffect(() => {
+    let here = true;
+    cliSelection().then(
+      (value) => { if (here) setChoice(value); },
+      (err) => { if (here) setError(toErrorView(err).message); },
+    );
+    return () => { here = false; };
+  }, []);
+
+  async function save(mode: string) {
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try {
+      const next = await setCliSelection(mode !== "none", mode === "both");
+      setChoice(next);
+      setConfirm(false);
+      if (next.shell) setMessage("Open a new terminal to use both commands.");
+    } catch (err) {
+      setError(toErrorView(err).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const mode = choice?.shell ? "both" : choice?.follow ? "instaade" : choice?.profile ? "profile" : "none";
+  return (
+    <div className="group-row cli-row cli-selection">
+      <label htmlFor="cli-follow">Follow the account menu</label>
+      <select id="cli-follow" disabled={busy || !choice} value={confirm ? "both" : mode}
+        onChange={(e) => {
+          const value = e.target.value;
+          setConfirm(value === "both" && !choice?.shell);
+          if (value !== "both" && value !== mode) void save(value);
+        }}>
+        <option value="none">Neither command</option>
+        <option value="instaade">instaade only</option>
+        {canHook && <option value="both">instaade and instabox</option>}
+        {choice?.profile && <option value="profile">Pinned to {choice.profile}</option>}
+      </select>
+      {confirm ? (
+        <>
+          <span className="small muted">Add an instabox function to your shell startup file? New terminals will use the desktop account. Run command instabox to bypass it.</span>
+          <div className="row-buttons">
+            <button className="btn sm" disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
+            <button className="btn sm primary" disabled={busy} onClick={() => save("both")}>Enable both</button>
+          </div>
+        </>
+      ) : (
+        <span className="small muted">{choice?.follow ? "Keep InstaADE open. Use --profile to pick another account." : choice?.profile ? "The CLI uses the profile you pinned in the terminal." : "Switching accounts here leaves your terminal alone."}</span>
+      )}
+      {message && <span className="small muted" role="status">{message}</span>}
+      {error && <span className="small red" role="alert">{error}</span>}
+    </div>
   );
 }

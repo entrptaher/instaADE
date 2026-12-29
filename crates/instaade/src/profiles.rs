@@ -20,23 +20,6 @@ fn env_nonempty(key: &str) -> Option<OsString> {
     env::var_os(key).filter(|v| !v.is_empty())
 }
 
-pub fn home_dir() -> PathBuf {
-    env_nonempty("HOME")
-        .or_else(|| env_nonempty("USERPROFILE"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-}
-
-pub fn default_base_dir() -> PathBuf {
-    if let Some(dir) = env_nonempty("INSTAADE_CONFIG_HOME") {
-        return PathBuf::from(dir);
-    }
-    if let Some(xdg) = env_nonempty("XDG_CONFIG_HOME") {
-        return PathBuf::from(xdg).join("instaade");
-    }
-    home_dir().join(".config").join("instaade")
-}
-
 pub fn validate_name(name: &str) -> Result<(), String> {
     let bytes = name.as_bytes();
     if bytes.is_empty() || bytes.len() > 64 {
@@ -58,12 +41,22 @@ pub fn validate_name(name: &str) -> Result<(), String> {
             "profile name '{name}' may only contain letters, digits, '-', '_' and '.'"
         ));
     }
+    if name.ends_with('.')
+        || matches!(
+            name.to_ascii_lowercase().split('.').next(),
+            Some("aux" | "con" | "nul" | "prn" | "com1" | "lpt1")
+        )
+    {
+        return Err("reserved profile name".into());
+    }
     Ok(())
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileMeta {
+    #[serde(default)]
+    pub desktop: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -83,6 +76,7 @@ struct ProfilesFile {
 pub struct Store {
     pub base_dir: PathBuf,
     pub bin: OsString,
+    pub desktop: Option<std::sync::Arc<crate::desktop::Session>>,
 }
 
 pub struct Whoami {
@@ -93,10 +87,27 @@ pub struct Whoami {
 impl Store {
     pub fn from_env() -> Self {
         Self {
-            base_dir: default_base_dir(),
+            base_dir: crate::shared::config_dir(),
+            desktop: None,
             bin: env_nonempty("INSTAADE_INSTABOX_BIN")
                 .unwrap_or_else(|| OsString::from("instabox")),
         }
+    }
+
+    pub fn has_default_login(&self) -> bool {
+        env_nonempty("INSTABOX_API_KEY").is_some()
+            || env_nonempty("XDG_CONFIG_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    PathBuf::from(
+                        env_nonempty("HOME")
+                            .or_else(|| env_nonempty("USERPROFILE"))
+                            .unwrap_or_default(),
+                    )
+                    .join(".config")
+                })
+                .join("instabox/credentials.json")
+                .is_file()
     }
 
     pub fn profiles_file(&self) -> PathBuf {
@@ -118,6 +129,17 @@ impl Store {
         };
         let parsed: ProfilesFile = serde_json::from_slice(&data)
             .map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?;
+        if parsed.version != 1 {
+            return Err("unsupported profiles file version".into());
+        }
+        let mut names = std::collections::HashSet::new();
+        for name in parsed.profiles.keys() {
+            validate_name(name)?;
+            if !names.insert(name.to_ascii_lowercase()) {
+                return Err(format!("conflicting profile names for {name}"));
+            }
+            self.check_path(name)?;
+        }
         Ok(parsed.profiles)
     }
 
@@ -131,35 +153,92 @@ impl Store {
             .map_err(|e| format!("could not write {}: {e}", path.display()))
     }
 
-    pub fn ensure_entry(&self, name: &str) -> Result<(), String> {
+    pub fn update_profiles<T>(
+        &self,
+        update: impl FnOnce(&mut BTreeMap<String, ProfileMeta>) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _lock = lock(&self.base_dir.join("profiles.lock")).map_err(|e| e.to_string())?;
+        let mut profiles = self.read_profiles()?;
+        let result = update(&mut profiles)?;
+        self.write_profiles(&profiles)?;
+        Ok(result)
+    }
+
+    pub fn check_path(&self, name: &str) -> Result<(), String> {
         validate_name(name)?;
-        create_private_dir(&self.xdg_home(name))
-            .map_err(|e| format!("could not create profile folder: {e}"))?;
-        let mut map = self.read_profiles()?;
-        if let std::collections::btree_map::Entry::Vacant(slot) = map.entry(name.to_string()) {
-            slot.insert(ProfileMeta {
-                created_at: now_secs(),
-                ..ProfileMeta::default()
-            });
-            self.write_profiles(&map)?;
+        let dir = self.base_dir.join("profiles");
+        for path in [
+            dir.clone(),
+            self.xdg_home(name),
+            self.xdg_home(name).join("instabox"),
+            self.xdg_home(name).join("instabox/credentials.json"),
+        ] {
+            if path.is_symlink() {
+                return Err(format!("refusing linked profile path {}", path.display()));
+            }
+        }
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => Some(entries),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.to_string()),
+        };
+        if let Some(entries) = entries {
+            for entry in entries {
+                let found = entry.map_err(|e| e.to_string())?.file_name();
+                let found = found.to_string_lossy();
+                if found != name && found.eq_ignore_ascii_case(name) {
+                    return Err(format!("profile names differ only by case; use {found}"));
+                }
+            }
         }
         Ok(())
     }
 
+    pub fn check_label(
+        &self,
+        entries: &BTreeMap<String, ProfileMeta>,
+        name: &str,
+    ) -> Result<(), String> {
+        self.check_path(name)?;
+        if let Some(found) = entries
+            .keys()
+            .find(|n| n.as_str() != name && n.eq_ignore_ascii_case(name))
+        {
+            return Err(format!("This profile is spelled {found}"));
+        }
+        Ok(())
+    }
+
+    pub fn ensure_entry(&self, name: &str) -> Result<(), String> {
+        self.update_profiles(|map| {
+            self.check_label(map, name)?;
+            if map.get(name).is_some_and(|m| m.desktop) {
+                return Err("A desktop alias already uses this name.".into());
+            }
+            create_private_dir(&self.xdg_home(name))
+                .map_err(|e| format!("could not create profile folder: {e}"))?;
+            if let std::collections::btree_map::Entry::Vacant(slot) = map.entry(name.to_string()) {
+                slot.insert(ProfileMeta {
+                    created_at: now_secs(),
+                    ..ProfileMeta::default()
+                });
+            }
+            Ok(())
+        })
+    }
+
     pub fn record_whoami(&self, name: &str) -> Result<Option<Whoami>, String> {
         validate_name(name)?;
-        self.ensure_entry(name)?;
         let Some(info) = self.whoami(Some(name)) else {
             return Ok(None);
         };
-        let mut map = self.read_profiles()?;
-        let entry = map.entry(name.to_string()).or_insert_with(|| ProfileMeta {
-            created_at: now_secs(),
-            ..ProfileMeta::default()
-        });
-        entry.user_id = info.user_id.clone();
-        entry.email = info.email.clone();
-        self.write_profiles(&map)?;
+        self.update_profiles(|map| {
+            if let Some(entry) = map.get_mut(name) {
+                entry.user_id = info.user_id.clone();
+                entry.email = info.email.clone();
+            }
+            Ok(())
+        })?;
         Ok(Some(info))
     }
 
@@ -174,6 +253,10 @@ impl Store {
     }
 
     pub fn apply_profile_env(&self, cmd: &mut Command, profile: Option<&str>) {
+        if let Some(session) = &self.desktop {
+            session.apply(cmd);
+            return;
+        }
         match profile {
             Some(name) => {
                 cmd.env("XDG_CONFIG_HOME", self.xdg_home(name))
@@ -213,7 +296,11 @@ impl Store {
                 None
             }
         });
-        let email = v.get("email").and_then(|e| e.as_str()).map(str::to_string);
+        let email = v
+            .get("email")
+            .or_else(|| v.get("login"))
+            .and_then(|e| e.as_str())
+            .map(str::to_string);
         Some(Whoami { user_id, email })
     }
 }
@@ -229,34 +316,30 @@ pub fn create_private_dir(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
+pub fn lock(path: &Path) -> io::Result<fs::File> {
+    create_private_dir(path.parent().unwrap())?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
 pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        create_private_dir(parent)?;
-    }
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = path.with_file_name(format!(
-        ".{}.tmp.{}.{}",
-        path.file_name().unwrap_or_default().to_string_lossy(),
-        std::process::id(),
-        seq
-    ));
-    let bytes = serde_json::to_vec_pretty(value)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    {
-        let mut opts = OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
-        }
-        let mut f = opts.open(&tmp)?;
-        io::Write::write_all(&mut f, &bytes)?;
-        io::Write::write_all(&mut f, b"\n")?;
-        f.sync_all()?;
-    }
-    fs::rename(&tmp, path)
+    use std::io::Write;
+    let parent = path.parent().unwrap();
+    create_private_dir(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer_pretty(&mut tmp, value)?;
+    tmp.write_all(b"\n")?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    #[cfg(unix)]
+    fs::File::open(parent)?.sync_all()?;
+    Ok(())
 }
 
 pub fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Result<Output> {
@@ -287,8 +370,7 @@ pub fn output_with_timeout(cmd: &mut Command, timeout: Duration) -> io::Result<O
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    let _ = out_handle.join();
-                    let _ = err_handle.join();
+
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
                         format!("command timed out after {}s", timeout.as_secs()),

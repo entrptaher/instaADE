@@ -432,11 +432,16 @@ async function previewCreate(args: Record<string, unknown>) {
 }
 
 let cliInstalled = false;
+let cliChoice = { follow: false, shell: false, profile: null };
 
 export async function invokePreview(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
   const patchSandbox = (patch: Partial<SandboxView>) => setSandbox(String(args.id), patch);
   switch (command) {
     case "get_state": return structuredClone(state);
+    case "cli_selection": return cliChoice;
+    case "set_cli_selection":
+      cliChoice = { follow: Boolean(args.follow), shell: Boolean(args.shell), profile: null };
+      return cliChoice;
     case "cli_status": return cliInstalled ? { state: "ready", instabox: true, activate: null } : { state: "missing" };
     case "install_cli":
       cliInstalled = true;

@@ -1,6 +1,6 @@
 import { invoke as nativeInvoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { AdeId, AppState, CliStatus, ErrorView, GitHubRepo } from "./types";
+import type { AdeId, AppState, CliSelection, CliStatus, ErrorView, GitHubRepo } from "./types";
 
 /** `bun run dev` in a browser: sample data from preview.ts, never the native app. */
 export const isBrowserPreview = import.meta.env.DEV && !isTauri();
@@ -111,6 +111,8 @@ export const openSsh = (id: string) => invoke<void>("open_ssh", { id });
 export const addMcp = (account: string, client: McpClient) => invoke<void>("add_mcp", { account, client });
 export const setStartAtLogin = (on: boolean) => invoke<void>("set_start_at_login", { on });
 export const cliStatus = () => invoke<CliStatus>("cli_status");
+export const cliSelection = () => invoke<CliSelection>("cli_selection");
+export const setCliSelection = (follow: boolean, shell: boolean) => invoke<CliSelection>("set_cli_selection", { follow, shell });
 export const installCli = () => invoke<CliStatus>("install_cli");
 /** Moves the old app (Instabox.app) to the Trash. */
 export const trashOldApp = () => invoke<void>("trash_old_app");

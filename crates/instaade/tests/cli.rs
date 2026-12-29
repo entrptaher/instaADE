@@ -48,6 +48,9 @@ if cmd == "whoami":
         print(json.dumps({"userId": 999, "email": "apikey@example.test"}))
         sys.exit(0)
     cred = cfg / "credentials.json"
+    if not cred.exists() and os.environ.get("FAKE_USER"):
+        print(json.dumps({"userId":int(os.environ["FAKE_USER"]), "login":"fake@example.test"}))
+        sys.exit(0)
     if not cred.exists():
         sys.exit(3)
     data = json.loads(cred.read_text())
@@ -169,7 +172,7 @@ if cmd == "exec":
         if os.environ.get("FAKE_EXEC_UNREACHABLE") == "1":
             print("sandbox unreachable", file=sys.stderr)
             sys.exit(1)
-        print("")
+        print("instaade-checked-clean")
         sys.exit(0)
     if os.environ.get("FAKE_EXEC_UNREACHABLE") == "1":
         print("sandbox unreachable", file=sys.stderr)
@@ -266,6 +269,9 @@ impl Rig {
             .env_remove("FAKE_EXEC_UNREACHABLE")
             .env_remove("FAKE_EXEC_EXIT")
             .env_remove("FAKE_LOGIN_FAIL");
+        if args.contains(&"headless") {
+            c.env("FAKE_USER", "42");
+        }
         for (k, v) in envs {
             c.env(k, v);
         }
@@ -886,4 +892,211 @@ fn self_bin_guard_blocks_recursion() {
     let out = r.run_env(&["ls"], &[("INSTAADE_INSTABOX_BIN", self_exe)]);
     assert_eq!(code(&out), 2);
     assert!(stderr(&out).contains("itself"));
+}
+
+#[test]
+fn profiles_register_both_login_forms_and_reject_case_collisions() {
+    let r = Rig::new();
+    ok(&r.run_env(
+        &["--profile", "work", "login"],
+        &[("FAKE_LOGIN_USER", "42")],
+    ));
+    assert!(r.profiles_file_has("work"));
+    assert_eq!(code(&r.run(&["profile", "login", "Work"])), 2);
+    assert_eq!(code(&r.run(&["--profile", "WORK", "login"])), 2);
+    assert_eq!(
+        json_out(&r.run(&["--profile", "work", "whoami"]))["userId"],
+        42
+    );
+    ok(&r.run_env(
+        &["profile", "login", "personal"],
+        &[("FAKE_LOGIN_USER", "46")],
+    ));
+    ok(&r.run(&["profile", "use", "work"]));
+    assert_eq!(json_out(&r.run(&["whoami"]))["userId"], 42);
+    assert_eq!(
+        json_out(&r.run(&["--profile", "personal", "whoami"]))["userId"],
+        46
+    );
+    assert_eq!(
+        json_out(&r.run(&["accounts", "--json"]))
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    ok(&r.run(&["profile", "use", "@default"]));
+    assert_eq!(code(&r.run(&["whoami"])), 3);
+    assert_ne!(
+        code(&r.run(&["--profile", "missing@example.test", "ls"])),
+        0
+    );
+}
+
+#[test]
+fn concurrent_profile_adds_keep_every_entry() {
+    let r = Rig::new();
+    let children: Vec<_> = (0..12)
+        .map(|i| {
+            r.cmd(&["profile", "add", &format!("p{i}")], &[])
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for mut c in children {
+        assert!(c.wait().unwrap().success())
+    }
+    assert_eq!(
+        json_out(&r.run(&["profile", "ls", "--json"]))
+            .as_array()
+            .unwrap()
+            .len(),
+        12
+    );
+}
+
+#[test]
+fn all_profiles_reports_the_account_for_each_machine_and_honors_workspace() {
+    let r = Rig::new();
+    for (name, id, email, org) in [
+        ("work", "42", "w@example.test", "org_team"),
+        ("personal", "21", "p@example.test", "org_home"),
+    ] {
+        ok(&r.run_env(
+            &["profile", "login", name],
+            &[("FAKE_LOGIN_USER", id), ("FAKE_LOGIN_EMAIL", email)],
+        ));
+        let up = r.run(&[
+            "--profile",
+            name,
+            "headless",
+            "up",
+            "chat",
+            "--org",
+            org,
+            "--json",
+        ]);
+        ok(&up);
+        assert_eq!(json_out(&up)["orgId"], org);
+    }
+    let all = json_out(&r.run(&["ls", "--all", "--json"]));
+    assert_eq!(all.as_array().unwrap().len(), 2);
+    let filtered = json_out(&r.run(&["ls", "--all-profiles", "--org", "org_team", "--json"]));
+    assert_eq!(filtered.as_array().unwrap().len(), 1);
+    assert_eq!(filtered[0]["account"], "w@example.test");
+    assert_ne!(
+        code(&r.run(&[
+            "--profile",
+            "work",
+            "headless",
+            "up",
+            "chat",
+            "--org",
+            "org_other"
+        ])),
+        0
+    );
+    assert_eq!(r.log_for("create").len(), 2);
+}
+
+#[test]
+fn uncertain_create_and_duplicate_or_reassigned_machines_never_trigger_another_action() {
+    let r = Rig::new();
+    let up = ["headless", "up", "chat"];
+    assert_eq!(
+        code(&r.run_env(&up, &[("FAKE_CREATE_CRASH_AFTER", "1")])),
+        75
+    );
+    let path = r.default_xdg.join("fake-machines.json");
+    let mut ms = r.machines_in(None);
+    fs::write(&path, "[]").unwrap();
+    assert_ne!(code(&r.run(&up)), 0);
+    assert_eq!(r.log_for("create").len(), 1);
+    fs::write(&path, serde_json::to_vec(&ms).unwrap()).unwrap();
+    ok(&r.run(&up));
+    assert_ne!(code(&r.run_env(&up, &[("FAKE_USER", "777")])), 0);
+    let mut clone = ms[0].clone();
+    clone["id"] = "another-id".into();
+    ms.push(clone);
+    fs::write(&path, serde_json::to_vec(&ms).unwrap()).unwrap();
+    assert_ne!(code(&r.run(&["headless", "exec", "chat", "--", "pwd"])), 0);
+    assert_ne!(
+        code(&r.run(&["headless", "rm", "chat", "--yes", "--force"])),
+        0
+    );
+    assert!(r.log_for("exec").is_empty() && r.log_for("rm").is_empty());
+    ms.pop();
+    ms[0]["metadata"]["setupStatus"] = "failed".into();
+    fs::write(&path, serde_json::to_vec(&ms).unwrap()).unwrap();
+    assert_ne!(code(&r.run(&up)), 0);
+    ok(&r.run(&["headless", "rm", "chat", "--yes", "--force"]));
+    let ledger: Value =
+        serde_json::from_slice(&fs::read(r.config_home.join("headless/allocations.json")).unwrap())
+            .unwrap();
+    assert!(ledger["entries"].as_object().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn real_deletion_check_blocks_nested_worktrees_git_errors_and_unpushed_commits() {
+    let r = Rig::new();
+    let work = r.home.join("deep/repo/inside/the/home");
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .env("HOME", &r.home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(&r.home)
+            .output()
+            .unwrap();
+        ok(&out);
+    };
+    let check = || {
+        Command::new("/bin/bash")
+            .args([
+                "-c",
+                &include_str!("../src/check-work.sh").replace("/data", "$HOME"),
+            ])
+            .env("HOME", &r.home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .current_dir(&r.home)
+            .output()
+            .unwrap()
+    };
+    let path = work.to_str().unwrap();
+    git(&["init", "-q", path]);
+    ok(&check());
+    fs::write(work.join("newfile"), "unsaved").unwrap();
+    assert_ne!(code(&check()), 0);
+    git(&["-C", path, "add", "."]);
+    git(&[
+        "-C",
+        path,
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.test",
+        "commit",
+        "-qm",
+        "unpublished",
+    ]);
+    assert_ne!(code(&check()), 0);
+    git(&["-C", path, "update-ref", "refs/remotes/test/main", "HEAD"]);
+    ok(&check());
+    let linked = r.home.join("linked");
+    git(&[
+        "-C",
+        path,
+        "worktree",
+        "add",
+        "--detach",
+        linked.to_str().unwrap(),
+    ]);
+    fs::write(linked.join("notes"), "work").unwrap();
+    assert_ne!(code(&check()), 0);
+    fs::remove_file(linked.join("notes")).unwrap();
+    ok(&check());
+    fs::write(work.join(".git/index"), "broken").unwrap();
+    assert_ne!(code(&check()), 0);
 }

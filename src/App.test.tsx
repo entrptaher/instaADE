@@ -3014,3 +3014,30 @@ test("orb rows open their thread and offer no ADE, power or delete", async () =>
   expect(screen.getByText("Amp decides")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Delete sandbox|Install Amp/ })).toBeNull();
 });
+
+test("command line: following the dropdown is a choice and shell changes require an explicit click", async () => {
+  show({}, [{}], {
+    cli_status: () => ({ state: "ready", instabox: true, activate: null }),
+    cli_selection: () => ({ follow: false, shell: false, profile: null }),
+    set_cli_selection: ({ follow, shell }) => ({ follow, shell, profile: null }),
+  });
+  await openSettings();
+  const picker = await screen.findByRole("combobox", { name: "Follow the account menu" }) as HTMLSelectElement;
+  expect(picker.value).toBe("none");
+  expect(calls("set_cli_selection")).toHaveLength(0);
+  await userEvent.selectOptions(picker, "instaade");
+  expect(invoke).toHaveBeenCalledWith("set_cli_selection", { follow: true, shell: false });
+  await userEvent.selectOptions(picker, "both");
+  expect(calls("set_cli_selection")).toHaveLength(1);
+  await userEvent.click(screen.getByRole("button", { name: "Enable both" }));
+  expect(invoke).toHaveBeenCalledWith("set_cli_selection", { follow: true, shell: true });
+  await userEvent.selectOptions(picker, "none");
+  expect(invoke).toHaveBeenCalledWith("set_cli_selection", { follow: false, shell: false });
+});
+
+test("command line: never overwrites an existing PATH command outside our installation", async () => {
+  show({}, [{}], { cli_status: () => ({ state: "external", path: "/opt/tools/instaade" }) });
+  await openSettings();
+  expect(await screen.findByText(/Found \/opt\/tools\/instaade/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add to PATH" })).toBeNull();
+});

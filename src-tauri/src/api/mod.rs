@@ -147,6 +147,35 @@ impl Client {
         Client { http, base, creds }
     }
 
+    pub(crate) fn cli_url(&self, path: &str, query: Option<&str>) -> Url {
+        let mut url = self.base.clone();
+        url.set_path(path);
+        url.set_query(query);
+        url
+    }
+
+    pub(crate) async fn cli_request(
+        &self,
+        method: Method,
+        url: Url,
+    ) -> Result<reqwest::RequestBuilder> {
+        if url.origin() != self.base.origin() {
+            return Err(Error::local(
+                "invalid_server",
+                "Unexpected CLI server",
+                false,
+            ));
+        }
+        let http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(CALL_TIMEOUT)
+            .build()
+            .map_err(|_| Error::local("network", "Could not initialize CLI connection", false))?;
+        Ok(http
+            .request(method, url)
+            .bearer_auth(self.creds.bearer().await?))
+    }
+
     fn url(&self, req: &Req<'_>) -> Result<Url> {
         let mut url = self.base.clone();
         url.path_segments_mut()

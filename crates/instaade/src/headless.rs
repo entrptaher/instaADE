@@ -6,22 +6,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
+use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
-const DIRTY_CHECK_SCRIPT: &str = r#"dirty=0
-while IFS= read -r -d '' g; do
-  r=${g%/.git}
-  case "$r" in */node_modules/*|*/.cache/*) continue;; esac
-  if [ -n "$(git -C "$r" status --porcelain 2>/dev/null)" ]; then
-    echo "uncommitted changes in $r"
-    dirty=1
-  fi
-done < <(find "$HOME" /data -maxdepth 4 -type d -name .git -print0 2>/dev/null)
-exit $dirty"#;
+const DIRTY_CHECK_SCRIPT: &str = include_str!("check-work.sh");
 
 const HELP: &str = "\
 instaade headless — one persistent sandbox per key (thread, chat or session), no desktop needed
@@ -42,14 +33,14 @@ How it works:
     maps to at most one managed sandbox, tagged at create time with metadata
     instaade-headless=1 and instaade-key=<hash of profile and KEY>.
   - `up` looks up that tag with `instabox ls --meta ...` before creating anything, and holds a
-    per-key file lock, so repeating `up` (or running it after a crash or timeout) adopts an
-    existing sandbox instead of creating a second one. It resumes a suspended sandbox and
+    per-key file lock. Recovery requires a matching account and allocation record.
+    An uncertain result blocks another create. It resumes a suspended sandbox and
     starts a stopped one unless --no-resume is given.
   - Plain `--profile` works exactly like elsewhere in instaade: that profile's own XDG home
     is used and INSTABOX_API_KEY is ignored. Without --profile, your normal instabox
     environment (~/.config/instabox or your XDG_CONFIG_HOME) is used unchanged.
   - `down`/`pause` only suspend. `rm` needs --yes, refuses to delete a sandbox whose home has
-    uncommitted git changes (or cannot be checked because it is not running or unreachable),
+    uncommitted git changes or unpushed commits (or cannot be checked because it is not running or unreachable),
     and only deletes anyway with --force. Ledger lives under instaade's config folder.
 ";
 
@@ -57,6 +48,10 @@ How it works:
 #[serde(rename_all = "camelCase")]
 struct Entry {
     key: String,
+    #[serde(default)]
+    user: String,
+    #[serde(default)]
+    allocation: String,
     #[serde(default)]
     org: Option<String>,
     #[serde(default)]
@@ -138,7 +133,7 @@ fn update_ledger<T>(
 ) -> Result<T, String> {
     create_private_dir(&ledger_dir(store))
         .map_err(|e| format!("could not create ledger dir: {e}"))?;
-    let _guard = lock_file(&ledger_dir(store).join("ledger.lock"), true)
+    let _guard = crate::profiles::lock(&ledger_dir(store).join("ledger.lock"))
         .map_err(|e| format!("could not lock ledger: {e}"))?;
     let mut entries = read_ledger(store)?;
     let out = f(&mut entries);
@@ -149,34 +144,6 @@ fn update_ledger<T>(
     write_json_atomic(&ledger_path(store), &ledger)
         .map_err(|e| format!("could not write ledger: {e}"))?;
     Ok(out)
-}
-
-fn lock_file(path: &Path, exclusive: bool) -> io::Result<File> {
-    if let Some(parent) = path.parent() {
-        create_private_dir(parent)?;
-    }
-    let f = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::io::AsRawFd;
-        let op = if exclusive {
-            libc::LOCK_EX
-        } else {
-            libc::LOCK_SH
-        };
-        // SAFETY: f owns a valid open file descriptor; flock locks that descriptor and
-        // the OS releases the lock when f is closed or dropped.
-        let rc = unsafe { libc::flock(f.as_raw_fd(), op) };
-        if rc != 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    Ok(f)
 }
 
 fn key_hash(profile: Option<&str>, key: &str) -> String {
@@ -232,15 +199,93 @@ fn list_headless_machines(
     Ok(machines)
 }
 
+fn invalid(message: impl std::fmt::Display) -> (i32, String) {
+    (1, format!("instaade: {message}\n"))
+}
+
+fn owner(store: &Store, profile: Option<&str>) -> Result<String, (i32, String)> {
+    store
+        .desktop
+        .as_ref()
+        .map(|s| s.user.to_string())
+        .or_else(|| store.whoami(profile)?.user_id)
+        .ok_or_else(|| invalid("Cannot verify the signed-in user. Check instabox whoami."))
+}
+
+// Labels let us recover an interrupted create. A label alone never authorizes
+// adopting a machine from another installation or a different account.
 fn find_machine(
     store: &Store,
     profile: Option<&str>,
     hash: &str,
 ) -> Result<Option<Machine>, (i32, String)> {
-    let machines = list_headless_machines(store, profile)?;
-    Ok(machines
+    let ledger = read_ledger(store).map_err(invalid)?;
+    let entry = ledger.get(hash);
+    if let Some(e) = entry
+        && e.user != owner(store, profile)?
+    {
+        return Err(invalid(
+            "The saved sandbox belongs to a different or unverified account.",
+        ));
+    }
+    let mut candidates = list_headless_machines(store, profile)?
         .into_iter()
-        .find(|m| m.meta_str("instaade-key") == Some(hash)))
+        .filter(|m| m.meta_str("instaade-key") == Some(hash));
+    let found = candidates.next();
+    if candidates.next().is_some() {
+        return Err(invalid(
+            "Multiple machines share this key. Refusing to pick one.",
+        ));
+    }
+    let Some(e) = entry else {
+        if found.is_some() {
+            return Err(invalid("A matching tag has no local ownership record."));
+        }
+        return Ok(None);
+    };
+    let Some(m) = found.or_else(|| get_machine(store, profile, e.machine_id.as_deref()?)) else {
+        return Err(invalid(
+            "The previous creation or lookup is unresolved. Retry after the machine is visible. No new machine was requested.",
+        ));
+    };
+    if e.allocation.is_empty()
+        || m.meta_str("instaade-allocation") != Some(e.allocation.as_str())
+        || m.meta_str("instaade-headless") != Some("1")
+        || m.meta_str("instaade-key") != Some(hash)
+        || e.machine_id.as_ref().is_some_and(|id| id != &m.id)
+        || m.org_id.is_none()
+        || e.org
+            .as_ref()
+            .is_some_and(|org| m.org_id.as_ref() != Some(org))
+    {
+        return Err(invalid(
+            "Sandbox ID, ownership or workspace mismatch. No action taken.",
+        ));
+    }
+    if e.machine_id.is_none() || e.org.is_none() {
+        update_ledger(store, |entries| {
+            if let Some(next) = entries.get_mut(hash)
+                && next.allocation == e.allocation
+            {
+                next.machine_id = Some(m.id.clone());
+                next.org = m.org_id.clone();
+            }
+        })
+        .map_err(invalid)?;
+    }
+    Ok(Some(m))
+}
+
+fn check_setup(machine: &Machine) -> Result<(), (i32, String)> {
+    if let Some(status) = machine.meta_str("setupStatus")
+        && !matches!(status, "succeeded" | "success")
+    {
+        return Err(invalid(format!(
+            "Setup for {} is {status}. Inspect the machine before continuing.",
+            machine.name
+        )));
+    }
+    Ok(())
 }
 
 fn get_machine(store: &Store, profile: Option<&str>, id: &str) -> Option<Machine> {
@@ -430,6 +475,104 @@ pub fn run(store: &Store, profile: Option<&str>, args: &[OsString]) -> i32 {
     }
 }
 
+fn allocate(
+    store: &Store,
+    profile: Option<&str>,
+    key: &str,
+    hash: &str,
+    args: &[String],
+    org: Option<&str>,
+) -> Result<(Machine, bool), (i32, String)> {
+    let mut org_id = org.map(str::to_owned);
+    if let Some(name) = org
+        && !name.starts_with("org_")
+    {
+        let data = crate::desktop::query(store, profile, &["workspace", "ls"]).map_err(invalid)?;
+        let mut ids = data
+            .get("orgs")
+            .unwrap_or(&data)
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|o| o["id"] == name || o["name"] == name)
+            .filter_map(|o| o["id"].as_str());
+        let Some(one) = ids.next() else {
+            return Err(invalid("Unknown workspace"));
+        };
+        if ids.next().is_some() {
+            return Err(invalid("Ambiguous workspace. Use an organization ID."));
+        }
+        org_id = Some(one.to_owned());
+    }
+    if let Some(m) = find_machine(store, profile, hash)? {
+        if org_id.is_some() && m.org_id != org_id {
+            return Err(invalid(
+                "This key is already assigned to a different workspace.",
+            ));
+        }
+        return Ok((m, false));
+    }
+    let mut nonce = [0; 16];
+    getrandom::fill(&mut nonce).map_err(invalid)?;
+    let allocation = format!("{:032x}", u128::from_le_bytes(nonce));
+    let now = now_secs();
+    let entry = Entry {
+        key: key.into(),
+        org: org_id.clone(),
+        machine_id: None,
+        machine_name: None,
+        user: owner(store, profile)?,
+        allocation: allocation.clone(),
+        state_hint: "creating".into(),
+        created_at: now,
+        updated_at: now,
+    };
+    update_ledger(store, |map| map.insert(hash.into(), entry)).map_err(invalid)?;
+    let mut cmd = store.base_command(profile);
+    cmd.args([
+        "create",
+        "--name",
+        &format!("ib-kl-{hash}"),
+        "--meta",
+        "instaade-headless=1",
+        "--meta",
+        &format!("instaade-key={hash}"),
+        "--meta",
+        &format!("instaade-allocation={allocation}"),
+    ]);
+    if let Some(org) = org_id {
+        cmd.args(["--org", &org]);
+    }
+    cmd.args(args)
+        .arg("--json")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = output_with_timeout(&mut cmd, Duration::from_secs(900)).map_err(invalid)?;
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let id = value["id"].as_str().or_else(|| value["machineId"].as_str());
+    if let Some(id) = id {
+        update_ledger(store, |map| {
+            if let Some(entry) = map.get_mut(hash) {
+                entry.machine_id = Some(id.into())
+            }
+        })
+        .map_err(invalid)?;
+    }
+    if !out.status.success() {
+        let code = exit_status_code(&out.status);
+        if id.is_none()
+            && matches!(code, 2 | 3 | 5)
+            && (value["error"]["code"].is_string() || (code == 5 && out.stdout.is_empty()))
+        {
+            update_ledger(store, |map| map.remove(hash)).map_err(invalid)?;
+        }
+        return Err((code, String::from_utf8_lossy(&out.stderr).into_owned()));
+    }
+    let m = find_machine(store, profile, hash)?
+        .ok_or_else(|| invalid("Machine creation not yet confirmed"))?;
+    Ok((m, true))
+}
+
 fn cmd_up(store: &Store, profile: Option<&str>, raw: &[String]) -> i32 {
     let (key, create_args, org, resume, json_out) = match parse_create_flags(raw) {
         Ok(v) => v,
@@ -437,119 +580,37 @@ fn cmd_up(store: &Store, profile: Option<&str>, raw: &[String]) -> i32 {
     };
     let hash = key_hash(profile, &key);
     let lock_path = ledger_dir(store).join("locks").join(format!("{hash}.lock"));
-    let _guard = match lock_file(&lock_path, true) {
+    let _guard = match crate::profiles::lock(&lock_path) {
         Ok(f) => f,
-        Err(e) => return fail(1, &format!("instaade: could not lock key: {e}")),
+        Err(e) => return fail(1, &e.to_string()),
     };
-
-    let existing = match find_machine(store, profile, &hash) {
-        Ok(m) => m,
-        Err((code, err)) => {
-            eprint!("{err}");
-            return code;
-        }
-    };
-
-    let (machine, created) = match existing {
-        Some(m) => (m, false),
-        None => {
-            let now = now_secs();
-            let entry = Entry {
-                key: key.clone(),
-                org: org.clone(),
-                machine_id: None,
-                machine_name: None,
-                state_hint: "creating".into(),
-                created_at: now,
-                updated_at: now,
-            };
-            if let Err(e) = update_ledger(store, |map| {
-                map.entry(hash.clone()).or_insert(entry);
-            }) {
-                return fail(1, &format!("instaade: {e}"));
-            }
-
-            let mut cmd = store.base_command(profile);
-            let name = format!("ib-kl-{hash}");
-            cmd.arg("create")
-                .arg("--name")
-                .arg(&name)
-                .arg("--meta")
-                .arg("instaade-headless=1")
-                .arg("--meta")
-                .arg(format!("instaade-key={hash}"))
-                .args(&create_args)
-                .arg("--json")
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
-            let out = match output_with_timeout(&mut cmd, Duration::from_secs(900)) {
-                Ok(o) => o,
-                Err(e) => {
-                    return fail(
-                        1,
-                        &format!(
-                            "instaade: create did not finish cleanly: {e}. Any sandbox that was created is tagged instaade-key={hash}; run 'instaade headless up {key}' again to adopt it instead of creating another."
-                        ),
-                    );
-                }
-            };
-            if !out.status.success() {
-                eprint!("{}", String::from_utf8_lossy(&out.stderr));
-                return exit_status_code(&out.status);
-            }
-            match find_machine(store, profile, &hash) {
-                Ok(Some(m)) => (m, true),
-                Ok(None) => {
-                    return fail(
-                        1,
-                        &format!(
-                            "instaade: instabox create succeeded but no machine with tag instaade-key={hash} is visible yet. Run 'instaade headless up {key}' again to adopt it (it will not create a duplicate)."
-                        ),
-                    );
-                }
-                Err((code, err)) => {
-                    eprint!("{err}");
-                    return code;
-                }
-            }
-        }
-    };
-
-    let machine = if resume {
-        match ensure_running(store, profile, machine) {
-            Ok(m) => m,
-            Err((code, err)) => {
-                eprint!("{err}");
-                return code;
-            }
-        }
-    } else {
-        machine
-    };
-
-    let machine_id = machine.id.clone();
-    let machine_name = machine.name.clone();
-    let machine_state = machine.state.clone();
-    if let Err(e) = update_ledger(store, |map| {
-        let created_at = map
-            .get(&hash)
-            .map(|e| e.created_at)
-            .unwrap_or_else(now_secs);
-        map.insert(
-            hash.clone(),
-            Entry {
-                key: key.clone(),
-                org: org.clone(),
-                machine_id: Some(machine_id.clone()),
-                machine_name: Some(machine_name.clone()),
-                state_hint: machine_state,
-                created_at,
-                updated_at: now_secs(),
-            },
-        );
-    }) {
-        return fail(1, &format!("instaade: {e}"));
+    let (mut machine, created) =
+        match allocate(store, profile, &key, &hash, &create_args, org.as_deref()) {
+            Ok(v) => v,
+            Err((code, err)) => return fail(code, err.trim()),
+        };
+    if let Err((code, err)) = check_setup(&machine) {
+        return fail(code, err.trim());
     }
+    if resume {
+        machine = match ensure_running(store, profile, machine) {
+            Ok(m) => m,
+            Err((code, err)) => return fail(code, err.trim()),
+        };
+        if machine.state != "running" {
+            return fail(1, "instaade: sandbox is not running yet");
+        }
+    }
+    if let Err(e) = update_ledger(store, |map| {
+        if let Some(e) = map.get_mut(&hash) {
+            e.machine_name = Some(machine.name.clone());
+            e.state_hint = machine.state.clone();
+            e.updated_at = now_secs();
+        }
+    }) {
+        return fail(1, &e);
+    }
+    let org = &machine.org_id;
 
     if json_out {
         println!(
@@ -593,9 +654,27 @@ fn cmd_ls(store: &Store, profile: Option<&str>, raw: &[String]) -> i32 {
             return code;
         }
     };
-    let entries = read_ledger(store).unwrap_or_default();
+    let entries = match read_ledger(store) {
+        Ok(rows) => rows,
+        Err(e) => return fail(1, &e),
+    };
+    let user = match owner(store, profile) {
+        Ok(u) => u,
+        Err((code, e)) => return fail(code, e.trim()),
+    };
     let rows: Vec<Value> = machines
         .iter()
+        .filter(|m| {
+            m.meta_str("instaade-key")
+                .and_then(|h| entries.get(h))
+                .is_some_and(|e| {
+                    e.user == user
+                        && key_hash(profile, &e.key)
+                            == m.meta_str("instaade-key").unwrap_or_default()
+                        && m.meta_str("instaade-allocation") == Some(&e.allocation)
+                        && e.machine_id.as_ref() == Some(&m.id)
+                })
+        })
         .map(|m| {
             let h = m.meta_str("instaade-key").unwrap_or("");
             let key = entries.get(h).map(|e| e.key.as_str()).unwrap_or(h);
@@ -657,7 +736,10 @@ fn resolve_for_key(
 ) -> Result<(String, Machine), i32> {
     let hash = key_hash(profile, key);
     match find_machine(store, profile, &hash) {
-        Ok(Some(m)) => Ok((hash, m)),
+        Ok(Some(m)) => {
+            check_setup(&m).map_err(|(code, err)| fail(code, err.trim()))?;
+            Ok((hash, m))
+        }
         Ok(None) => Err(fail(
             4,
             &format!(
@@ -826,7 +908,7 @@ fn cmd_rm(store: &Store, profile: Option<&str>, raw: &[String]) -> i32 {
 
     let hash = key_hash(profile, &key);
     let lock_path = ledger_dir(store).join("locks").join(format!("{hash}.lock"));
-    let _guard = match lock_file(&lock_path, true) {
+    let _guard = match crate::profiles::lock(&lock_path) {
         Ok(f) => f,
         Err(e) => return fail(1, &format!("instaade: could not lock key: {e}")),
     };
@@ -861,7 +943,7 @@ fn cmd_rm(store: &Store, profile: Option<&str>, raw: &[String]) -> i32 {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         match output_with_timeout(&mut cmd, Duration::from_secs(60)) {
-            Ok(out) if out.status.success() => {}
+            Ok(out) if out.status.success() && out.stdout == b"instaade-checked-clean\n" => {}
             Ok(out) => {
                 let _ = io::Write::write_all(&mut io::stdout(), &out.stdout);
                 let _ = io::Write::write_all(&mut io::stderr(), &out.stderr);
@@ -885,15 +967,27 @@ fn cmd_rm(store: &Store, profile: Option<&str>, raw: &[String]) -> i32 {
         }
     }
 
-    let code = crate::exec_instabox(
-        store,
-        profile,
-        &["rm".into(), m.id.clone().into(), "--yes".into()],
-    );
-    if code == 0 {
-        let _ = update_ledger(store, |map| {
-            map.remove(&hash);
-        });
+    // Re-check ownership and revision after the potentially slow work scan.
+    match find_machine(store, profile, &hash) {
+        Ok(Some(current))
+            if current.id == m.id
+                && current.value["revision"] == m.value["revision"]
+                && current.state == m.state => {}
+        _ => return fail(1, "instaade: sandbox changed during deletion checks"),
+    }
+    // exec() would discard the process, its lock and all cleanup on Unix.
+    let status = store
+        .base_command(profile)
+        .args(["rm", &m.id, "--yes"])
+        .status();
+    let code = match status {
+        Ok(s) => exit_status_code(&s),
+        Err(e) => return fail(1, &e.to_string()),
+    };
+    if code == 0
+        && let Err(e) = update_ledger(store, |map| map.remove(&hash))
+    {
+        return fail(1, &e);
     }
     code
 }

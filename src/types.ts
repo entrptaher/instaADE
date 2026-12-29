@@ -336,4 +336,11 @@ export interface AppState {
 /** The desktop app installs the CLI once per computer user, across all accounts. */
 export type CliStatus =
   | { state: "missing" | "update" | "needsPath" }
+  | { state: "external"; path: string }
   | { state: "ready"; instabox: boolean; activate: string | null };
+
+export interface CliSelection {
+  follow: boolean;
+  shell: boolean;
+  profile: string | null;
+}

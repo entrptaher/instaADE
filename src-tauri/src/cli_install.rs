@@ -9,6 +9,30 @@ use std::path::Path;
 use std::sync::Mutex;
 use tempfile::NamedTempFile;
 
+pub(crate) fn select(follow: bool, shell: bool) -> Result<crate::cli_shared::Selection> {
+    use crate::cli_shared::{Selection, config_dir};
+    let dir = config_dir();
+    ensure!(dir.is_absolute(), "Cannot find your home folder");
+    ensure!(
+        follow || !shell,
+        "Choose whether instaade should follow first"
+    );
+    let old = Selection::load(&dir)?;
+    if shell && !old.shell {
+        #[cfg(unix)]
+        platform::enable_instabox(&dirs::home_dir().context("No home directory")?)?;
+        #[cfg(windows)]
+        anyhow::bail!("The optional instabox shell integration requires zsh, bash or fish.");
+    }
+    let new = Selection {
+        follow,
+        shell,
+        profile: None,
+    };
+    new.save(&dir)?;
+    Ok(new)
+}
+
 const CLI: &[u8] = include_bytes!(env!("INSTAADE_BUNDLED_CLI"));
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -17,6 +41,9 @@ pub enum Status {
     Missing,
     Update,
     NeedsPath,
+    External {
+        path: String,
+    },
     Ready {
         instabox: bool,
         // Optional one-liner for terminals that were open before PATH changed.
@@ -35,6 +62,14 @@ pub fn run(home: &Path, config: &Path, install: bool) -> Result<Status> {
         .join(format!("instaade{}", std::env::consts::EXE_SUFFIX));
     let receipt = config.join("installed-cli.sha256");
     if let Some(action) = binary_action(&exe, &receipt)? {
+        if action == Status::Missing
+            && let Some(path) = external(home)
+            && path != exe
+        {
+            return Ok(Status::External {
+                path: path.display().to_string(),
+            });
+        }
         if !install {
             return Ok(action);
         }
@@ -42,6 +77,32 @@ pub fn run(home: &Path, config: &Path, install: bool) -> Result<Status> {
             .with_context(|| format!("Could not install {}", exe.display()))?;
     }
     platform::path_status(home, &exe, install)
+}
+
+fn external(home: &Path) -> Option<std::path::PathBuf> {
+    #[cfg(unix)]
+    {
+        if let Some(shell) = std::env::var_os("SHELL")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+        {
+            let mut cmd = crate::process::command(shell);
+            cmd.env("HOME", home)
+                .current_dir(home)
+                .args(["-lic", "command -v instaade"]);
+            if let Ok((Some(0), out, _)) =
+                crate::process::run_bounded(cmd, std::time::Duration::from_secs(5))
+                && let Some(name) = String::from_utf8_lossy(&out).lines().last()
+            {
+                let path = std::path::PathBuf::from(name);
+                if path.is_absolute() && path.is_file() {
+                    return Some(path);
+                }
+            }
+        }
+    }
+    let _ = home;
+    which::which("instaade").ok()
 }
 
 // Never run a file to discover who installed it. An upgrade may replace only the
@@ -237,6 +298,74 @@ mod platform {
         Ok(Status::Ready { instabox, activate })
     }
 
+    // Shell function, never replace instabox or change its home. Installed once,
+    // --as-instabox re-reads the user's choice even in already running shells.
+    pub(super) fn enable_instabox(home: &Path) -> Result<()> {
+        let shell = PathBuf::from(env::var_os("SHELL").unwrap_or_default());
+        let name = shell.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        ensure!(
+            shell.is_absolute() && matches!(name, "zsh" | "bash" | "fish"),
+            "Choose zsh, bash or fish for the instabox integration"
+        );
+        let (script, block) = if name == "fish" {
+            (
+                r#"printf '\000%s\000' "$__fish_config_dir""#,
+                r#"if not functions -q instabox
+    function instabox
+        if test -x "$HOME/.local/bin/instaade"
+            "$HOME/.local/bin/instaade" --as-instabox $argv
+        else
+            command instabox $argv
+        end
+    end
+end"#,
+            )
+        } else {
+            (
+                r#"printf '\000%s\000' "${ZDOTDIR:-}""#,
+                r#"case "$(command -v instabox)" in
+  /*) instabox() {
+    if [ -x "$HOME/.local/bin/instaade" ]; then
+      "$HOME/.local/bin/instaade" --as-instabox "$@"
+    else
+      command instabox "$@"
+    fi
+  } ;;
+esac"#,
+            )
+        };
+        let mut cmd = command(&shell);
+        cmd.args(["-lic", script]).current_dir(home);
+        let Ok((Some(0), out, _)) = run_bounded(cmd, Duration::from_secs(5)) else {
+            bail!("Could not check your shell")
+        };
+        let path = std::str::from_utf8(
+            out.rsplit(|&b| b == 0)
+                .nth(1)
+                .context("Unknown shell settings")?,
+        )?;
+        let rc = match name {
+            "zsh" => if path.is_empty() {
+                home.to_owned()
+            } else {
+                PathBuf::from(path)
+            }
+            .join(".zshrc"),
+            "fish" => PathBuf::from(path).join("config.fish"),
+            _ => home.join(".bashrc"),
+        };
+        append_once(&rc, block).with_context(|| format!("Unable to update {}", rc.display()))?;
+        if name == "bash" {
+            let login = [".bash_profile", ".bash_login"]
+                .map(|s| home.join(s))
+                .into_iter()
+                .find(|f| f.is_file())
+                .unwrap_or_else(|| home.join(".profile"));
+            append_once(&login, block)?;
+        }
+        Ok(())
+    }
+
     fn append_once(path: &Path, line: &str) -> Result<()> {
         use std::io::Read;
         use std::os::unix::fs::OpenOptionsExt;
@@ -250,11 +379,12 @@ mod platform {
             .append(true)
             .create(true)
             .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(path)?;
         file.try_lock()?;
         let mut content = String::new();
         file.read_to_string(&mut content)?;
-        if !content.lines().any(|s| s == line) {
+        if !content.contains(line) {
             file.write_all(format!("\n# InstaADE command line\n{line}\n").as_bytes())?;
         }
         Ok(())
@@ -356,7 +486,10 @@ mod tests {
         let config = home.path().join("app");
         let receipt = config.join("installed-cli.sha256");
         let exe = home.path().join(".local/bin/instaade");
-        assert_eq!(run(home.path(), &config, false).unwrap(), Status::Missing);
+        assert_eq!(
+            binary_action(&exe, &receipt).unwrap(),
+            Some(Status::Missing)
+        );
         assert!(!config.exists() && !home.path().join(".local").exists());
 
         fs::create_dir_all(exe.parent().unwrap()).unwrap();

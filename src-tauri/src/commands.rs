@@ -480,3 +480,17 @@ pub async fn check_for_updates(updater: State<'_, Arc<Updater>>) -> Res<()> {
 pub async fn install_update(updater: State<'_, Arc<Updater>>) -> Res<()> {
     updater.inner().clone().install().await
 }
+
+#[tauri::command]
+pub fn cli_selection() -> Res<crate::cli_shared::Selection> {
+    crate::cli_shared::Selection::load(&crate::cli_shared::config_dir())
+        .map_err(|e| ErrorView::other(e.to_string()))
+}
+
+#[tauri::command]
+pub async fn set_cli_selection(follow: bool, shell: bool) -> Res<crate::cli_shared::Selection> {
+    tokio::task::spawn_blocking(move || cli_install::select(follow, shell))
+        .await
+        .map_err(|e| ErrorView::other(e.to_string()))?
+        .map_err(|e| ErrorView::other(format!("{e:#}")))
+}
