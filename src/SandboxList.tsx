@@ -20,7 +20,7 @@ import unfold from "./assets/main-view/unfold.svg";
 import NextSteps from "./NextSteps";
 import Progress, { ProgressBar, stepText } from "./Progress";
 import SelectMenu from "./SelectMenu";
-import type { AdeId, AppState, SandboxView } from "./types";
+import type { AdeId, AppState, LoadTask, SandboxView } from "./types";
 import { updateOffered } from "./UpdatesSection";
 
 const DASHBOARD_URL = "https://dashboard.instabox.sh/dashboard/machines";
@@ -253,6 +253,26 @@ interface Props extends ListActions {
   onSettings: () => void;
 }
 
+const taskLabels: Record<LoadTask, string> = {
+  apps: "Checking installed apps",
+  sandboxes: "Fetching sandboxes",
+  account: "Loading account details",
+  workspaces: "Loading workspaces",
+  templates: "Loading templates",
+  snapshots: "Loading snapshots",
+  versions: "Checking app versions",
+  pairings: "Reading saved T3 pairings",
+};
+
+function WorkspaceLoading({ tasks = [] }: { tasks?: LoadTask[] }) {
+  const label = tasks.length > 1 ? "Loading workspace data" : taskLabels[tasks[0]] ?? "Opening workspace";
+  return (
+    <Loading label={label}>
+      {tasks.length > 1 && <span className="small muted">{tasks.map(cap).join(" · ")}</span>}
+    </Loading>
+  );
+}
+
 export default function SandboxList(props: Props) {
   const { header, showHero = false, state, run, mode, agents, pending, menuFor } = props;
   const { onNew, onSettings, onConnect } = props;
@@ -292,7 +312,7 @@ export default function SandboxList(props: Props) {
           </>
         )}
         {empty && props.loading ? (
-          <Loading label="Loading sandboxes" />
+          <WorkspaceLoading tasks={state.loadTasks} />
         ) : empty ? (
           state.login !== null && <FirstSandbox state={state} mode={mode} onNew={onNew} />
         ) : (

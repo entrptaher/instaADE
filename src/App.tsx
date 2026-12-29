@@ -302,7 +302,7 @@ function Popover({ state, pending, onPending, agents, setAgents, picker, tip, st
   if (!state || state.starting) {
     return (
       <main className="popover" ref={root} onClickCapture={onClickCapture}>
-        <Loading label={state?.linkedDev ? "Connecting to Preview" : "Opening InstaADE"}>
+        <Loading label={!state ? "Opening InstaADE" : state.linkedDev ? "Opening account" : "Reading saved sign-in"}>
           {state && <StartingExits state={state} run={run} />}
         </Loading>
       </main>

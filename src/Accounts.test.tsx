@@ -212,6 +212,18 @@ test.each(SCREENS)("whatever a click on %s starts, its failure does not reach th
   expect(started).toBeGreaterThan(0);
 }, 20_000);
 
+test("loading follows the visible account and ignores an older account's late update", async () => {
+  const pending: AppState = { ...alex, linkedDev: true, login: null, sandboxes: [], loadTasks: ["templates"] };
+  show(pending);
+  expect(await screen.findByRole("progressbar", { name: "Loading templates" })).toBeTruthy();
+  emit({ ...bo, linkedDev: true, login: null, sandboxes: [], loadTasks: ["pairings"] });
+  emit({ ...pending, loadTasks: ["versions"] });
+  expect(screen.getByRole("progressbar", { name: "Reading saved T3 pairings" })).toBeTruthy();
+  emit({ ...bo, linkedDev: true, seq: 3, loadTasks: ["sandboxes"] });
+  expect(screen.getByText("bo-box")).toBeTruthy();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+});
+
 test("a switch closes the menu of a sandbox, and the ADE switcher", async () => {
   // Both accounts share the workspace of this sandbox.
   const shared = { ...bo, sandboxes: alex.sandboxes };

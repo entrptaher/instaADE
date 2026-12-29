@@ -43,7 +43,7 @@ export function StateDot({ state }: { state: ViewState }) {
 /** An indeterminate wait. The server doesn't report a completion percentage. */
 export function Loading({ label, children }: { label: string; children?: ReactNode }) {
   return (
-    <div className="loading-center">
+    <div className="loading-center" aria-live="polite" aria-atomic="true">
       <span aria-hidden="true">{label}…</span>
       <div className="bar indeterminate" role="progressbar" aria-label={label}>
         <span />

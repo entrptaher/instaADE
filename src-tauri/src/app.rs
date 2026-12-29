@@ -528,6 +528,20 @@ impl Github {
     }
 }
 
+/// Work still in progress before the first list is ready, per account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LoadTask {
+    Apps,
+    Sandboxes,
+    Account,
+    Workspaces,
+    Templates,
+    Snapshots,
+    Versions,
+    Pairings,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppState {
@@ -548,6 +562,8 @@ pub struct AppState {
     /// From launch until the app has read the saved sign-in: `signed_in` is not known yet, so
     /// the UI shows neither the sign-in nor the list. Any account change ends it too.
     pub starting: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub load_tasks: Vec<LoadTask>,
     /// The keychain did not give the saved sign-in: it is locked, its dialog was closed, or none
     /// runs. The sign-in is still saved, so the UI says so and offers to read it again
     /// (`accounts::Accounts::read_again`), and nobody signs in again for nothing.
@@ -606,6 +622,8 @@ pub struct Data {
     /// Sandboxes the signed-in user paired a pairing ADE (T3) with from this computer. Only
     /// these get commands without a user action. A link ADE (cmux) never adds one.
     pub connected: HashSet<String>,
+    /// Preview's per-user T3 pairings are visible in Dev, but never authorize sync jobs.
+    pub preview_pairings: HashSet<String>,
     /// The user `connected` was loaded for. `None` until the account is known.
     pub connected_user: Option<i64>,
     /// The hash of the probe an Open installed or found on each sandbox, per ADE
@@ -860,7 +878,7 @@ pub fn sandbox_views(d: &Data, org_id: Option<&str>, now: DateTime<Utc>) -> Vec<
             v.t3_version = d.ade_versions.get(&m.id).cloned();
             v.update_pending = d.update_pending.contains(&m.id);
             v.desktop_behind = d.desktop_behind.contains(&m.id);
-            v.connected = d.connected.contains(&m.id);
+            v.connected = d.connected.contains(&m.id) || d.preview_pairings.contains(&m.id);
             v
         })
         .collect()
@@ -2592,7 +2610,23 @@ impl Core {
                 }
             }
         };
-        let ((), installed) = tokio::join!(apps, installed);
+        // Only advertise app detection when it actually outlasts the session read.
+        tokio::pin!(apps, installed);
+        let installed = tokio::select! {
+            biased;
+            () = &mut apps => installed.await,
+            ready = &mut installed => {
+                if ready {
+                    self.update(|i| {
+                        if i.state.signed_in && i.data.me.is_none() {
+                            i.state.load_tasks = vec![LoadTask::Apps];
+                        }
+                    });
+                }
+                apps.await;
+                ready
+            }
+        };
         if installed {
             self.refresh_and_sync(true).await;
             self.refresh_mcp().await;
@@ -2605,6 +2639,26 @@ impl Core {
         self.refresh_listed(full).await.0
     }
 
+    /// The four account reads run concurrently. Stop showing each as soon as it returns.
+    async fn track_read<T>(
+        &self,
+        account: u64,
+        initial: bool,
+        task: LoadTask,
+        read: impl std::future::Future<Output = T>,
+    ) -> T {
+        let result = read.await;
+        if initial {
+            self.update_in(account, |i| {
+                i.state.load_tasks.retain(|t| *t != task);
+                if i.state.load_tasks.is_empty() && i.data.me.is_none() {
+                    i.state.load_tasks.push(LoadTask::Versions);
+                }
+            });
+        }
+        result
+    }
+
     /// `refresh`, also with the ids of every sandbox of the account when its whole machine
     /// list came back (every page). None when the list failed or the account changed meanwhile.
     async fn refresh_listed(self: &Arc<Self>, full: bool) -> (Vec<SyncJob>, Option<Listed>) {
@@ -2612,6 +2666,11 @@ impl Core {
             return (Vec::new(), None);
         };
         let full = full || no_me;
+        let loading = |tasks: &[LoadTask]| {
+            if no_me {
+                self.update_in(account, |i| i.state.load_tasks = tasks.to_vec());
+            }
+        };
         let steps_before: HashSet<String> = self
             .read_in(account, |i| {
                 i.state
@@ -2621,6 +2680,7 @@ impl Core {
                     .collect()
             })
             .unwrap_or_default();
+        loading(&[LoadTask::Sandboxes]);
         let machines = if full {
             self.read_again_on_no_answer("machines", || client.machines())
                 .await
@@ -2628,11 +2688,18 @@ impl Core {
             client.machines().await
         };
         let account_reads = if full {
+            use LoadTask::{Account, Snapshots, Templates, Workspaces};
+            loading(&[Account, Workspaces, Templates, Snapshots]);
             let (me, orgs, templates, snapshots) = tokio::join!(
-                self.read_again_on_no_answer("me", || client.me()),
-                client.orgs(),
-                client.templates(),
-                client.snapshots()
+                self.track_read(
+                    account,
+                    no_me,
+                    Account,
+                    self.read_again_on_no_answer("me", || client.me())
+                ),
+                self.track_read(account, no_me, Workspaces, client.orgs()),
+                self.track_read(account, no_me, Templates, client.templates()),
+                self.track_read(account, no_me, Snapshots, client.snapshots())
             );
             let (found, apps) = tokio::join!(detect_local(), self.detect_apps());
             Some((me, orgs, templates, snapshots, found, apps))
@@ -2646,10 +2713,33 @@ impl Core {
                 .read_in(account, |i| i.data.me.as_ref().map(|m| m.user_id))
                 .flatten(),
         };
+        if user.is_some() {
+            loading(&[LoadTask::Pairings]);
+        }
         let connected = self.load_connected(user, account).await;
+        #[cfg(all(target_os = "macos", debug_assertions))]
+        let preview = match user {
+            Some(user) if crate::linked_dev() => Some(crate::local_dev::pairings(user).await),
+            _ => None,
+        };
         // When the account changed while the reads were in flight, they are not its data.
         let jobs = self.update_in(account, |i| {
             let mut failure: Option<ErrorView> = None;
+            if no_me {
+                i.state.load_tasks.clear();
+            }
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            if let Some(result) = preview {
+                match result {
+                    Ok(ids) => i.data.preview_pairings = ids,
+                    Err(e) => {
+                        i.data.preview_pairings.clear();
+                        failure = Some(ErrorView::other(format!(
+                            "Could not read Preview's T3 pairings. {e}"
+                        )));
+                    }
+                }
+            }
             if let Some((user, set, problem)) = connected {
                 i.data.use_connected(user, set);
                 if let Some(e) = problem {
@@ -3097,7 +3187,11 @@ impl Core {
         let mut last_full = Instant::now();
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
-            if last.elapsed() < refresh_interval(window_visible()) || !self.state().signed_in {
+            if last.elapsed() < refresh_interval(window_visible()) {
+                continue;
+            }
+            let state = self.state();
+            if !state.signed_in || state.starting || !state.load_tasks.is_empty() {
                 continue;
             }
             last = Instant::now();
@@ -6773,6 +6867,7 @@ mod tests {
             update_pending: HashSet::from(["e".to_string()]),
             desktop_behind: HashSet::from(["g".to_string()]),
             connected: HashSet::from(["a".to_string(), "b".to_string(), "e".to_string()]),
+            preview_pairings: HashSet::new(),
             connected_user: Some(7),
             open_probes: HashMap::new(),
             steps_done: HashSet::new(),
@@ -7140,6 +7235,19 @@ mod tests {
     }
 
     #[test]
+    fn dev_displays_preview_pairings_without_enabling_automatic_sync() {
+        let mut d = data();
+        d.machines
+            .push(machine("t", "org-me", "agent-browser", "running", true));
+        d.preview_pairings.insert("t".into());
+        assert!(view_of(&d, "t").connected);
+        assert!(view_of(&d, "a").connected);
+        assert!(!sync_targets(&d, Ade::T3).contains(&"t".to_string()));
+        d.preview_pairings.clear();
+        assert!(!view_of(&d, "t").connected);
+    }
+
+    #[test]
     fn a_marked_sandbox_not_connected_from_here_is_left_alone() {
         let mut d = data();
         // A teammate connected "t": it has the server mark but is not in the local set.
@@ -7353,6 +7461,50 @@ mod tests {
         assert!(s.signed_in && !s.starting);
     }
 
+    #[tokio::test]
+    async fn startup_reports_only_pending_reads_and_polls_stay_quiet() {
+        use LoadTask::*;
+        let server = account_server().await;
+        let base = Url::parse(&server.uri()).unwrap();
+        let emitted = Arc::default();
+        let core = launching_core(&base, &emitted);
+        core.start_with(
+            move || {
+                Session::load_from(
+                    &base,
+                    Some("ibk_test".into()),
+                    Arc::new(MemoryStore::default()),
+                )
+            },
+            |_| None,
+        )
+        .await;
+        let mut tasks: Vec<_> = std::mem::take(&mut *emitted.lock().unwrap())
+            .into_iter()
+            .map(|s| s.load_tasks)
+            .filter(|t| !t.is_empty())
+            .collect();
+        tasks.dedup();
+        let tasks = tasks.strip_prefix(&[vec![Apps]]).unwrap_or(&tasks);
+        assert_eq!(tasks[0], [Sandboxes]);
+        assert_eq!(tasks[1], [Account, Workspaces, Templates, Snapshots]);
+        for pair in tasks[1..5].windows(2) {
+            assert_eq!(pair[0].len(), pair[1].len() + 1);
+            assert!(pair[1].iter().all(|t| pair[0].contains(t)));
+        }
+        assert_eq!(tasks[5], [Versions]);
+        assert_eq!(tasks[6], [Pairings]);
+        assert!(core.state().load_tasks.is_empty());
+        core.refresh(true).await;
+        assert!(
+            emitted
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|s| s.load_tasks.is_empty())
+        );
+    }
+
     /// The machine list, which also notes whether the last state had the apps found here.
     struct ListedAfterApps {
         emitted: Arc<Mutex<Vec<AppState>>>,
@@ -7424,6 +7576,7 @@ mod tests {
         let states = emitted.lock().unwrap().clone();
         let first = states.iter().find(|s| s.signed_in).unwrap();
         assert!(!first.starting && first.desktop(Ade::T3).is_none());
+        assert!(states.iter().any(|s| s.load_tasks == [LoadTask::Apps]));
         let asked = apps_known.lock().unwrap().clone();
         assert!(!asked.is_empty(), "the first refresh listed the machines");
         assert!(

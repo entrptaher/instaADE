@@ -1,6 +1,7 @@
 //! Local macOS development only. Preview remains the sole owner of the
 //! account sessions. Dev uses the same scoped local API as the CLI, keeping
 //! the control stream open for the lifetime of each account.
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::{
     fs::{FileTypeExt, MetadataExt},
@@ -14,6 +15,28 @@ use crate::auth::{MemoryStore, Session};
 use crate::cli_shared::{Account, Answer, Request};
 use anyhow::{Context, Result, ensure};
 use url::Url;
+
+/// Preview owns this file. Never run the normal store's legacy migration on it:
+/// an unscoped list cannot safely be attributed to any of the linked users.
+fn paired_ids(path: &Path, user: i64) -> Result<HashSet<String>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HashSet::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut users: HashMap<String, HashSet<String>> = serde_json::from_slice(&bytes)?;
+    Ok(users.remove(&user.to_string()).unwrap_or_default())
+}
+
+pub(crate) async fn pairings(user: i64) -> Result<HashSet<String>> {
+    tokio::task::spawn_blocking(move || {
+        let path = dirs::config_dir()
+            .context("Missing app configuration directory")?
+            .join("sh.instabox.bridge.preview/connected.json");
+        paired_ids(&path, user)
+    })
+    .await?
+}
 
 pub(crate) struct Link {
     pub account: Account,
@@ -82,4 +105,27 @@ pub(crate) fn connect(dir: &Path) -> Result<Vec<Link>> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dev_reads_only_the_matching_preview_user_without_migrating_or_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connected.json");
+        assert!(paired_ids(&path, 7).unwrap().is_empty());
+        assert!(!path.exists());
+        let saved = r#"{"7":["one"],"8":["two"]}"#;
+        std::fs::write(&path, saved).unwrap();
+        assert_eq!(paired_ids(&path, 7).unwrap(), HashSet::from(["one".into()]));
+        assert_eq!(paired_ids(&path, 8).unwrap(), HashSet::from(["two".into()]));
+        assert!(paired_ids(&path, 9).unwrap().is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+        let legacy = r#"["one","two"]"#;
+        std::fs::write(&path, legacy).unwrap();
+        assert!(paired_ids(&path, 7).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), legacy);
+    }
 }

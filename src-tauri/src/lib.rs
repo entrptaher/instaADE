@@ -360,10 +360,16 @@ pub fn run() {
             tauri::async_runtime::spawn(async move {
                 accounts.start().await;
                 if linked {
+                    let paired = accounts.cores().iter().map(|core| {
+                        let state = core.state();
+                        state.sandboxes.iter().filter(|s| {
+                            state.t3.is_some() && s.connected && s.ades.contains(&ade::Ade::T3)
+                        }).count()
+                    }).sum::<usize>();
                     let accounts = accounts.cli_accounts();
                     let ready = accounts.iter().filter(|(a, _)| a.signed_in).count();
                     eprintln!(
-                        "InstaADE Dev connected to {ready}/{} desktop accounts",
+                        "InstaADE Dev connected to {ready}/{} desktop accounts, recognized {paired} saved T3 pairings",
                         accounts.len()
                     );
                 }

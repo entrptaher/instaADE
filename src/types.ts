@@ -289,6 +289,8 @@ export interface AccountView {
   attention: boolean;
 }
 
+export type LoadTask = "apps" | "sandboxes" | "account" | "workspaces" | "templates" | "snapshots" | "versions" | "pairings";
+
 export interface AppState {
   /** Moves on with every state the back end sends: one with a lower number came late. */
   seq: number;
@@ -301,6 +303,8 @@ export interface AppState {
   /** From launch until the back end has read the saved sign-in: signedIn is not known yet, so
    * neither the sign-in nor the list shows. */
   starting: boolean;
+  /** Pending reads for this account's first list, omitted once ready. */
+  loadTasks?: LoadTask[];
   /** The keychain did not give the saved sign-in, which is still there: it is locked, or its
    * dialog was closed. */
   keychainRefused: boolean;
