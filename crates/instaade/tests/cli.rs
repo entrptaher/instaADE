@@ -72,6 +72,13 @@ if cmd == "login":
     sys.exit(0)
 
 if cmd == "ls":
+    if os.environ.get("WAIT_FOR_FIRST_ROW") and Path(xdg).name == "slow":
+        import time
+        until = time.monotonic() + 6
+        while not Path(os.environ["WAIT_FOR_FIRST_ROW"]).exists():
+            if time.monotonic() > until:
+                sys.exit(9)
+            time.sleep(.02)
     metas = []
     i = 1
     while i < len(argv):
@@ -362,6 +369,73 @@ fn json_out(out: &Output) -> Value {
             stderr(out)
         )
     })
+}
+
+#[test]
+fn no_command_is_local_help_and_never_starts_the_instabox_installer() {
+    let r = Rig::new();
+    for args in [&[][..], &["--profile", "personal"][..]] {
+        let result = r.run(args);
+        ok(&result);
+        assert!(stdout(&result).contains("instaade ls --all -i"));
+    }
+    assert!(r.entries().is_empty());
+}
+
+#[test]
+fn scripted_listings_are_quiet_and_never_wait_for_a_key() {
+    let r = Rig::new();
+    for args in [&["ls", "--all", "--json"][..], &["accounts", "--json"]] {
+        let result = r.run(args);
+        ok(&result);
+        assert!(result.stderr.is_empty());
+        assert_eq!(json_out(&result), serde_json::json!([]));
+    }
+    let plain = r.run(&["ls", "--all"]);
+    ok(&plain);
+    assert!(stdout(&plain).starts_with("ACCOUNT"));
+    assert!(plain.stderr.is_empty());
+    assert!(!plain.stdout.contains(&27));
+    assert_eq!(code(&r.run(&["ls", "--all", "--interactive"])), 2);
+    assert_eq!(code(&r.run(&["ls", "--all", "-i", "--json"])), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_shows_progress_then_each_account_and_lets_me_filter_without_connecting() {
+    let r = Rig::new();
+    for (profile, id) in [("fast", "1"), ("slow", "2")] {
+        ok(&r.run_env(
+            &["profile", "login", profile],
+            &[
+                ("FAKE_LOGIN_USER", id),
+                ("FAKE_LOGIN_EMAIL", &format!("{profile}@example.test")),
+            ],
+        ));
+        let machine = serde_json::json!([{"id":format!("m_{id}"),"name":format!("dev-{profile}"),"state":"running","orgId":"engineering"}]);
+        fs::write(
+            r.profile_xdg(profile).join("fake-machines.json"),
+            serde_json::to_vec(&machine).unwrap(),
+        )
+        .unwrap();
+    }
+    let base = r.cmd(&[], &[]);
+    let mut cmd = Command::new("python3");
+    for (key, value) in base.get_envs() {
+        if let Some(v) = value {
+            cmd.env(key, v);
+        } else {
+            cmd.env_remove(key);
+        }
+    }
+    let result = cmd
+        .arg("-c")
+        .arg(include_str!("terminal.py"))
+        .arg(base.get_program())
+        .output()
+        .unwrap();
+    ok(&result);
+    assert!(r.log_for("ssh").is_empty());
 }
 
 #[test]

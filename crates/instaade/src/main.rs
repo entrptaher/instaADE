@@ -1,8 +1,10 @@
 mod desktop;
 mod headless;
+mod listing;
 mod profiles;
 mod sha256;
 mod shared;
+mod terminal;
 
 use profiles::{Store, exit_status_code, is_self_bin, validate_name};
 use std::env;
@@ -10,12 +12,26 @@ use std::ffi::{OsStr, OsString};
 use std::io;
 use std::process::Stdio;
 
+const START: &str = "\
+InstaADE  ·  accounts and machines
+
+  instaade accounts               List sign-ins and workspaces
+  instaade ls --all               Show machines across accounts
+  instaade ls --all -i            Search machines and show an SSH command
+  instaade --profile EMAIL ls     Use one desktop account
+  instaade profile help           Manage profiles and defaults
+  instaade headless help          Manage per-thread sandboxes
+  instaade help                   Show the instabox command reference
+";
+
 const PROFILE_HELP: &str = "\
 instaade — a thin CLI wrapper around instabox with named profiles and headless sandboxes
 
 Accounts and workspaces:
   instaade accounts [--json]             all sign-ins and workspaces (* marks the CLI default)
   instaade ls --all [--org NAME] [--json]   machines across accounts (--all-profiles also works)
+  instaade ls --all -i                   filter and select a machine to show its SSH command
+  instaade ls --all --no-progress        hide the progress bar
   instaade --profile you@example.com ls     one running desktop account, by email
   instaade profile link work you@example.com  name a desktop account without signing in again
   instaade profile use <name|email>        choose a default for instaade
@@ -222,13 +238,18 @@ fn dispatch(mut store: Store, args: Vec<OsString>, shell: bool) -> Result<i32, S
         return Ok(exec_instabox(&store, None, &args));
     }
     let (explicit, rest) = extract_profile(args)?;
+    if !shell && rest.is_empty() {
+        // The npm launcher interprets an empty command as an install request.
+        print!("{START}");
+        return Ok(0);
+    }
     let command = rest.first().and_then(|a| a.to_str()).unwrap_or("");
     if !shell {
         if command == "profile" {
             return Ok(run_profile_cmd(&store, &rest[1..]));
         }
         if command == "accounts" {
-            return desktop::list(&store, &rest[1..], false);
+            return listing::list(&store, &rest[1..], false);
         }
         if matches!(command, "ls" | "list")
             && rest
@@ -240,7 +261,7 @@ fn dispatch(mut store: Store, args: Vec<OsString>, shell: bool) -> Result<i32, S
             if explicit.is_some() && env::var_os("INSTAADE_PROFILE").is_none() {
                 return Err("Choose either --all or --profile".into());
             }
-            return desktop::list(&store, &rest[1..], true);
+            return listing::list(&store, &rest[1..], true);
         }
     }
     let override_server = rest

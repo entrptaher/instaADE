@@ -72,11 +72,16 @@ Keep the desktop app open to use its sign-ins. Install the [instabox CLI](https:
 ```sh
 instaade accounts
 instaade ls --all
+instaade ls --all -i
 instaade ls --all --org engineering --json
 instaade --profile alex@example.com ls
 instaade profile link work alex@example.com
 instaade --profile work ssh dev-1
 ```
+
+Run `instaade` alone for a short command guide. In a terminal, `instaade ls --all` shows progress and groups machines by account and workspace as they arrive. Add `-i` to search by name, state, account, workspace or ID. Use ↑ and ↓ to select a machine, Enter to print its SSH command, or Esc to leave. Browsing leaves sleeping machines asleep.
+
+Use `--no-progress` to hide the progress indicator. Piped output keeps the plain table, and `--json` writes one JSON array. A failed lookup reports the affected account on stderr and returns a nonzero exit code while keeping the other results.
 
 **Follow the account menu** lets you choose which new terminal commands use the account on screen.
 
