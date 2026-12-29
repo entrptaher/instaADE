@@ -1100,3 +1100,43 @@ fn real_deletion_check_blocks_nested_worktrees_git_errors_and_unpushed_commits()
     fs::write(work.join(".git/index"), "broken").unwrap();
     assert_ne!(code(&check()), 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn unavailable_desktop_account_falls_back_to_its_duplicate_native_sign_in() {
+    use std::io::Write;
+    use std::os::unix::net::UnixListener;
+    let r = Rig::new();
+    let dir = tempfile::tempdir().unwrap();
+    let socket = UnixListener::bind(dir.path().join("desktop.sock")).unwrap();
+    let serve = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut s, _) = socket.accept().unwrap();
+            let mut req = String::new();
+            use std::io::BufRead;
+            std::io::BufReader::new(&mut s).read_line(&mut req).unwrap();
+            let accounts = serde_json::json!({"Accounts":[{"userId":42,"login":"alex@example.test","signedIn":false,"selected":true,"orgs":{}}]});
+            writeln!(s, "{accounts}").unwrap();
+        }
+    });
+    ok(&r.run_env(
+        &["login"],
+        &[
+            ("FAKE_LOGIN_USER", "42"),
+            ("FAKE_LOGIN_EMAIL", "alex@example.test"),
+        ],
+    ));
+    let env = [("INSTAADE_CONFIG_HOME", dir.path().to_str().unwrap())];
+    let accounts = r.run_env(&["accounts", "--json"], &env);
+    ok(&accounts);
+    let rows = json_out(&accounts);
+    assert_eq!(rows.as_array().unwrap().len(), 1);
+    assert_eq!(rows[0]["desktopSignedIn"], false);
+    assert_eq!(rows[0]["signedIn"], true);
+    assert_eq!(rows[0]["active"], true);
+    assert_eq!(rows[0]["aliases"][0], "@default");
+    let machines = r.run_env(&["ls", "--all", "--json"], &env);
+    ok(&machines);
+    assert_eq!(json_out(&machines), serde_json::json!([]));
+    serve.join().unwrap();
+}

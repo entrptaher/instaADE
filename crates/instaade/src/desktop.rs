@@ -170,6 +170,7 @@ pub fn list(store: &Store, args: &[std::ffi::OsString], machines: bool) -> Resul
         }
     }
     let mut seen = HashSet::new();
+    let mut unavailable = BTreeMap::new();
     let mut rows = Vec::new();
     let mut errors = vec![];
     let mut add = |source: &Store,
@@ -192,16 +193,31 @@ pub fn list(store: &Store, args: &[std::ffi::OsString], machines: bool) -> Resul
     let choice = crate::shared::Selection::load(&store.base_dir).map_err(|e| e.to_string())?;
     let desktop = accounts(store)?;
     for a in &desktop {
-        if a.signed_in {
-            seen.insert(a.user_id.to_string());
+        let id = a.user_id.to_string();
+        let label = if a.login.contains('@') {
+            a.login.clone()
+        } else {
+            format!("@{}", a.login)
+        };
+        identities.push(
+            json!({"profile":label,"email":a.login,"userId":id,"desktop":true,
+            "desktopSignedIn":a.signed_in,"selected":a.selected,"signedIn":a.signed_in,
+            "aliases":[],"workspaces":a.orgs.values().collect::<Vec<_>>()}),
+        );
+        if !a.signed_in {
+            unavailable.insert(
+                id,
+                format!("{}: unlock Keychain or sign in through InstaADE", a.login),
+            );
+            continue;
         }
-        identities.push(json!({"profile":a.login,"email":a.login,"userId":a.user_id.to_string(),"desktop":true,"selected":a.selected,"signedIn":a.signed_in,"workspaces":a.orgs.values().collect::<Vec<_>>()}));
         if machines
-            && let Err(e) =
-                connect(store, a).and_then(|s| add(&s, Some(&a.login), &a.login, &a.orgs))
+            && let Err(e) = connect(store, a).and_then(|s| add(&s, Some(&label), &a.login, &a.orgs))
         {
-            errors.push(format!("{}: {e}", a.login));
+            unavailable.insert(id, format!("{}: {e}", a.login));
+            continue;
         }
+        seen.insert(id);
     }
     let profiles = store.read_profiles()?;
     for (name, meta) in profiles.iter().filter(|(_, p)| p.desktop) {
@@ -247,15 +263,22 @@ pub fn list(store: &Store, args: &[std::ffi::OsString], machines: bool) -> Resul
         };
         let email = me.email.as_deref().unwrap_or(label);
         let id = me.user_id.clone().unwrap_or_else(|| email.to_string());
-        if !seen.insert(id.clone()) {
-            if let Some(existing) = identities.iter_mut().find(|r| r["userId"] == id) {
-                existing["aliases"]
-                    .as_array_mut()
-                    .map(|aliases| aliases.push(json!(label)))
-                    .unwrap_or_else(|| existing["aliases"] = json!([label]));
+        // The same user may be signed in via Keychain and an independent
+        // CLI home. Keep one row even when just one of those is usable.
+        let mut prior = identities.iter_mut().find(|r| r["userId"] == id);
+        if let Some(existing) = prior.as_deref_mut() {
+            if !existing["aliases"].is_array() {
+                existing["aliases"] = json!([]);
             }
+            existing["aliases"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(label));
+        }
+        if !seen.insert(id.clone()) {
             continue;
         }
+        unavailable.remove(&id);
         let data = query(store, profile, &["workspace", "ls"]).unwrap_or(Value::Null);
         let orgs: BTreeMap<String, String> = data
             .get("orgs")
@@ -265,10 +288,18 @@ pub fn list(store: &Store, args: &[std::ffi::OsString], machines: bool) -> Resul
             .flatten()
             .filter_map(|o| Some((o["id"].as_str()?.into(), o["name"].as_str()?.into())))
             .collect();
-        identities.push(json!({"profile":label,"email":email,"userId":id,"desktop":false,"signedIn":true,"workspaces":orgs.values().collect::<Vec<_>>()}));
+        if let Some(existing) = prior {
+            existing["signedIn"] = json!(true);
+            existing["workspaces"] = json!(orgs.values().collect::<Vec<_>>());
+        } else {
+            identities.push(json!({"profile":label,"email":email,"userId":id,"desktop":false,"signedIn":true,"workspaces":orgs.values().collect::<Vec<_>>()}));
+        }
         if machines && let Err(e) = add(store, profile, email, &orgs) {
             errors.push(format!("{label}: {e}"))
         }
+    }
+    if machines {
+        errors.extend(unavailable.into_values());
     }
     let selected = if choice.follow {
         "@desktop"
@@ -316,11 +347,14 @@ pub fn list(store: &Store, args: &[std::ffi::OsString], machines: bool) -> Resul
                     .collect::<Vec<_>>()
                     .join(", ")
             };
-            let aliases = if r["desktop"] == true {
-                values("aliases")
-            } else {
-                r["profile"].as_str().unwrap_or("-").to_string()
-            };
+            let mut names = values("aliases");
+            if r["desktop"] != true {
+                if !names.is_empty() {
+                    names.insert_str(0, ", ")
+                }
+                names.insert_str(0, r["profile"].as_str().unwrap_or("-"));
+            }
+            let aliases = names;
             let status = if r["signedIn"] == true {
                 values("workspaces")
             } else {
