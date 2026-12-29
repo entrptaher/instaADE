@@ -535,6 +535,9 @@ pub struct AppState {
     /// that comes late. With `account_id` and `accounts` it is `accounts::Accounts`'s: a `Core`
     /// is one account and leaves them empty.
     pub seq: u64,
+    /// Local Dev uses the existing Preview connection and cannot manage its sign-ins.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub linked_dev: bool,
     /// The account of this computer the rest of the state is about, also while its sign-in
     /// shows. Not a user id.
     pub account_id: String,
@@ -2146,6 +2149,19 @@ impl Core {
         self.signed_in().map(|(c, _)| c)
     }
 
+    /// Seed a fresh development core before startup. No cloud credentials
+    /// are read or saved, and no account transition or sign-out is sent.
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    pub(crate) fn attach_dev(&self, link: &crate::local_dev::Link) -> anyhow::Result<()> {
+        let session = Arc::new(link.session());
+        let client = Client::from_preview(link.base.clone(), session.clone())?;
+        let mut inner = self.lock();
+        inner.session = Some(session);
+        inner.client = Some(client);
+        inner.state.signed_in = true;
+        Ok(())
+    }
+
     /// The instabox client of the account signed in now, if any (the T3 proxy reads with it).
     pub fn current_client(&self) -> Option<Client> {
         self.client().ok()
@@ -2770,6 +2786,11 @@ impl Core {
     /// full one (at startup, at sign-in and every few minutes) also renews the tokens of the
     /// SSH hosts in the background.
     pub async fn refresh_and_sync(self: &Arc<Self>, full: bool) {
+        if crate::linked_dev() {
+            // Preview owns background installs and SSH host renewal.
+            self.refresh(full).await;
+            return;
+        }
         let gone = self.refresh_and_find_gone(full).await;
         if full {
             let core = self.clone();
@@ -3019,6 +3040,9 @@ impl Core {
     }
 
     fn spawn_sync(self: &Arc<Self>, jobs: Vec<SyncJob>) {
+        if crate::linked_dev() {
+            return;
+        }
         for job in jobs.into_iter().filter(|j| !j.ids.is_empty()) {
             let core = self.clone();
             tokio::spawn(async move { core.sync_all(job).await });

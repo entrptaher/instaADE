@@ -14,6 +14,8 @@ pub mod connected;
 pub mod errors;
 pub mod gate;
 pub mod github;
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod local_dev;
 pub mod login;
 pub mod mcp;
 pub mod old_app;
@@ -51,6 +53,34 @@ pub(crate) const APP_IDENTIFIER: &str = "sh.instabox.bridge";
 const DEFAULT_KEYCHAIN_SERVICE: &str = APP_IDENTIFIER;
 static KEYCHAIN_SERVICE: OnceLock<String> = OnceLock::new();
 
+// A process-wide setting, not a lock around individual reads. Dropping a
+// per-read guard would let one worker re-enable dialogs for another worker.
+#[cfg(target_os = "macos")]
+static QUIET_KEYCHAIN: OnceLock<
+    security_framework::os::macos::keychain::KeychainUserInteractionLock,
+> = OnceLock::new();
+
+pub(crate) fn quiet_keychain() -> bool {
+    #[cfg(target_os = "macos")]
+    return QUIET_KEYCHAIN.get().is_some();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn configure_keychain(
+    debug: bool,
+    allow_prompts: bool,
+) -> Result<(), security_framework::base::Error> {
+    use security_framework::os::macos::keychain::SecKeychain;
+    if debug && !allow_prompts && !quiet_keychain() {
+        let guard = SecKeychain::disable_user_interaction()?;
+        // Called once on the startup thread before the account workers exist.
+        assert!(QUIET_KEYCHAIN.set(guard).is_ok());
+    }
+    Ok(())
+}
+
 /// The keychain service that holds the app's secrets: the identifier the app was bundled
 /// with, set at startup. InstaADE Preview has its own identifier, so it never shares a
 /// sign-in with InstaADE.
@@ -60,6 +90,11 @@ pub(crate) fn keychain_service() -> &'static str {
 
 fn service_or_default(set: Option<&'static String>) -> &'static str {
     set.map_or(DEFAULT_KEYCHAIN_SERVICE, String::as_str)
+}
+
+pub(crate) fn linked_dev() -> bool {
+    cfg!(all(target_os = "macos", debug_assertions))
+        && keychain_service() == "sh.instabox.bridge.dev"
 }
 
 pub fn run() {
@@ -87,6 +122,11 @@ pub fn run() {
             let at_login = login::launched_at_login();
             // Before anything reads the keychain.
             let _ = KEYCHAIN_SERVICE.set(app.config().identifier.clone());
+            #[cfg(target_os = "macos")]
+            configure_keychain(
+                cfg!(debug_assertions),
+                std::env::var_os("INSTAADE_KEYCHAIN_PROMPTS").is_some_and(|s| s == "1"),
+            )?;
             let handle = app.handle().clone();
             // A menu-bar app: no Dock icon.
             #[cfg(target_os = "macos")]
@@ -124,7 +164,12 @@ pub fn run() {
             };
             // The T3 local proxy: on unless INSTAADE_T3_PROXY turns it off. One serves the
             // sandboxes of every account, so it is made after them and given to each.
-            let gate = t3proxy::Gate::from_env();
+            let linked = linked_dev();
+            let gate = if linked {
+                t3proxy::Gate::Off
+            } else {
+                t3proxy::Gate::from_env()
+            };
             let t3_proxy_dir = config_dir.join("t3-proxy");
             let base = api_base(std::env::var("INSTABOX_API_URL").ok());
             // A core for each instabox account of this computer. Each has its own keychain
@@ -139,20 +184,34 @@ pub fn run() {
                 let settings = Arc::new(FileSettings::new(config_dir.join("settings.json")));
                 let clipboard = Arc::new(SecretClipboard::system());
                 let (base, visible) = (base.clone(), visible.clone());
+                let home = if linked {
+                    // Development sessions never maintain the real app's SSH hosts.
+                    handle.path().app_config_dir()?.join("dev-home")
+                } else {
+                    dirs::home_dir().unwrap_or_default()
+                };
                 let t3_proxy_dir = t3_proxy_dir.clone();
                 Arc::new(move |seat: Seat| {
                     let core = Core::new(
                         base.clone(),
-                        Arc::new(KeyringKeyStore::of(&seat.id)),
+                        if linked {
+                            Arc::new(mcp::MemoryKeyStore::default())
+                        } else {
+                            Arc::new(KeyringKeyStore::of(&seat.id))
+                        },
                         // Each flow wraps it so a new background token also rewrites the
                         // sandbox's SSH host (Orca, Paseo) of the flow's account only
                         // (`Core::token_store`). A sign-out removes the hosts of its account
                         // (`Accounts::settle_hosts`).
-                        Arc::new(KeyringSshStore::of(&seat.id)),
+                        if linked {
+                            Arc::new(ssh::MemorySshStore::default())
+                        } else {
+                            Arc::new(KeyringSshStore::of(&seat.id))
+                        },
                         connected.clone(),
                         opener.clone(),
                         seat.emit,
-                        dirs::home_dir().unwrap_or_default(),
+                        home.clone(),
                     )
                     .with_clipboard(clipboard.clone());
                     core.set_settings(settings.clone());
@@ -178,15 +237,32 @@ pub fn run() {
                     core
                 })
             };
-            let accounts = Accounts::new(Parts {
+            let parts = Parts {
                 base,
                 file: config_dir.join("accounts.json"),
                 build,
-                tokens: Arc::new(|id: &str| Arc::new(KeyringStore::of(id))),
+                tokens: Arc::new(move |id: &str| {
+                    if linked {
+                        Arc::new(auth::MemoryStore::default())
+                    } else {
+                        Arc::new(KeyringStore::of(id))
+                    }
+                }),
                 publish,
                 visible,
                 api_key: std::env::var("INSTABOX_API_KEY").is_ok_and(|k| !k.is_empty()),
-            });
+            };
+            #[cfg(all(target_os = "macos", debug_assertions))]
+            let accounts = if linked {
+                let links = local_dev::connect(&cli_shared::config_dir())?;
+                let accounts = Accounts::linked(parts, &links)?;
+                app.manage(links);
+                accounts
+            } else {
+                Accounts::new(parts)
+            };
+            #[cfg(not(all(target_os = "macos", debug_assertions)))]
+            let accounts = Accounts::new(parts);
             let release = !cfg!(debug_assertions);
             // On macOS 13 and later, a LaunchAgent an older build wrote becomes the app's own
             // login item.
@@ -247,7 +323,9 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move { hub.start_saved().await });
             }
             app.manage(accounts.clone());
-            cli_bridge::start(accounts.clone());
+            if !linked {
+                cli_bridge::start(accounts.clone());
+            }
             let updates = Arc::new(Updater::new(
                 handle.package_info().version.clone(),
                 updater::enabled(&app.config().identifier, release),
@@ -279,7 +357,17 @@ pub fn run() {
                 });
             }
 
-            tauri::async_runtime::spawn(async move { accounts.start().await });
+            tauri::async_runtime::spawn(async move {
+                accounts.start().await;
+                if linked {
+                    let accounts = accounts.cli_accounts();
+                    let ready = accounts.iter().filter(|(a, _)| a.signed_in).count();
+                    eprintln!(
+                        "InstaADE Dev connected to {ready}/{} desktop accounts",
+                        accounts.len()
+                    );
+                }
+            });
             Ok(())
         })
         .on_window_event(|window, event| match event {
@@ -351,8 +439,15 @@ pub fn run() {
             commands::check_for_updates,
             commands::install_update,
         ])
-        .build(context)
-        .expect("error while building InstaADE");
+        .build(context);
+    let app = match app {
+        Ok(app) => app,
+        Err(error) if linked_dev() => {
+            eprintln!("InstaADE Dev needs an open, signed-in Preview. {error}");
+            return;
+        }
+        Err(error) => panic!("error while building InstaADE: {error}"),
+    };
 
     app.run(|app, event| {
         #[cfg(target_os = "macos")]
@@ -390,8 +485,8 @@ fn autostart<R: tauri::Runtime>(identifier: &str) -> tauri::plugin::TauriPlugin<
 /// another thread meanwhile, so the rest of the app goes on.
 ///
 /// There, one call at a time: GNOME's keyring asks once, and when the user cancels that, a call
-/// that waited behind it never ends. On macOS each entry has a question of its own, and the
-/// sign-in or the SSH tokens of an account do not wait for the question of another account.
+/// that waited behind it never ends. macOS reads are independent. Debug builds normally
+/// return access errors immediately instead of displaying Keychain dialogs.
 pub(crate) fn in_keychain<R>(f: impl FnOnce() -> R) -> R {
     use tokio::runtime::{Handle, RuntimeFlavor};
     let f = || {
@@ -412,6 +507,38 @@ mod tests {
     use super::{DEFAULT_KEYCHAIN_SERVICE, in_keychain, service_or_default};
     use std::sync::mpsc::channel;
     use std::time::Duration;
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn quiet_process(test: &str) -> bool {
+        use security_framework::os::macos::keychain::SecKeychain;
+
+        // The Keychain UI flag affects the whole process. Keep it out of the
+        // rest of the suite and don't open any of the user's Keychain items.
+        const CHILD: &str = "INSTAADE_TEST_QUIET_KEYCHAIN";
+        if std::env::var_os(CHILD).is_none() {
+            let result = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+            return false;
+        }
+
+        crate::configure_keychain(false, false).unwrap();
+        crate::configure_keychain(true, true).unwrap();
+        assert!(!crate::quiet_keychain());
+        crate::configure_keychain(true, false).unwrap();
+        assert!(crate::quiet_keychain());
+        assert!(
+            !std::thread::spawn(SecKeychain::user_interaction_allowed)
+                .join()
+                .unwrap()
+                .unwrap()
+        );
+        true
+    }
 
     #[test]
     fn the_app_goes_on_while_every_account_waits_for_the_keychain() {

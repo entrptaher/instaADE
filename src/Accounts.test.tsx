@@ -505,3 +505,15 @@ test("the first sign-in on a computer shows no account and no Cancel", async () 
   expect(screen.getByText("ABCD-1234")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Copy sign-in link" })).toBeNull();
 });
+
+test("Dev shows live accounts but leaves login and CLI settings to Preview", async () => {
+  show({ ...alex, linkedDev: true });
+  await userEvent.click(await screen.findByRole("combobox", { name: "Account alex" }));
+  expect(screen.getAllByRole("option").map((o) => o.getAttribute("aria-label"))).toEqual(["alex", "bo"]);
+  await userEvent.keyboard("{Escape}");
+  await userEvent.click(screen.getByRole("button", { name: /^Settings/ }));
+  expect(screen.getByText(/InstaADE Dev uses live sandboxes/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Sign out|Add account|Add to PATH/ })).toBeNull();
+  expect(screen.getByRole("button", { name: "Switch to bo" })).toBeTruthy();
+  expect(calls("cli_status")).toHaveLength(0);
+});

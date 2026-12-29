@@ -9,6 +9,8 @@
     "build": "tsc && vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "dev:local": "bun tauri dev --config src-tauri/tauri.dev.conf.json",
+    "build:dev": "bun tauri build --debug --bundles app --no-sign --config src-tauri/tauri.dev.conf.json && /usr/bin/codesign --force --sign - --identifier sh.instabox.bridge.dev --timestamp=none 'src-tauri/target/debug/bundle/macos/InstaADE Dev.app'",
     "preview:local": "bun tauri build --debug --bundles app --no-sign --config src-tauri/tauri.preview.conf.json && /usr/bin/python3 scripts/sign-local-preview.py",
     "tauri": "tauri"
   },

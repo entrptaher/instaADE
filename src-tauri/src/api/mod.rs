@@ -107,6 +107,7 @@ pub struct Client {
     http: reqwest::Client,
     base: Url,
     creds: Arc<dyn Credentials>,
+    via_preview: bool,
 }
 
 struct Req<'a> {
@@ -144,7 +145,32 @@ impl Client {
             .user_agent(concat!("instabox-bridge/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("reqwest client builds");
-        Client { http, base, creds }
+        Client {
+            http,
+            base,
+            creds,
+            via_preview: false,
+        }
+    }
+
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    pub(crate) fn from_preview(base: Url, creds: Arc<dyn Credentials>) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            base.scheme() == "http"
+                && base.host_str() == Some("127.0.0.1")
+                && base.port().is_some(),
+            "A development session must stay on loopback"
+        );
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()?;
+        Ok(Self {
+            http,
+            base,
+            creds,
+            via_preview: true,
+        })
     }
 
     pub(crate) fn cli_url(&self, path: &str, query: Option<&str>) -> Url {
@@ -194,11 +220,15 @@ impl Client {
         req: &Req<'_>,
         token: &str,
     ) -> Result<(StatusCode, Vec<u8>, Option<u64>)> {
-        let mut rb = self
+        let request = self
             .http
             .request(req.method.clone(), self.url(req)?)
-            .bearer_auth(token)
             .timeout(req.timeout);
+        let mut rb = if self.via_preview {
+            request.header("x-api-key", token)
+        } else {
+            request.bearer_auth(token)
+        };
         if let Some(k) = req.idempotency_key {
             rb = rb.header("Idempotency-Key", k);
         }

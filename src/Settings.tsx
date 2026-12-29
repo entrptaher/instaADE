@@ -23,7 +23,9 @@ export default function Settings({ state, run, onOrbs }: { state: AppState; run:
     <div className="scroll settings-view">
       <div className="stack">
         <AccountsSection state={state} run={run} />
-        <CliSection />
+        {state.linkedDev ? (
+          <span className="small muted">InstaADE Dev uses live sandboxes. Manage sign-ins and the CLI in InstaADE Preview.</span>
+        ) : <CliSection />}
 
         <section className="section">
           <div className="section-head">
@@ -58,7 +60,7 @@ export default function Settings({ state, run, onOrbs }: { state: AppState; run:
                 </li>
               ))}
             </ul>
-            <div className="group-row plain">
+            {!state.linkedDev && <div className="group-row plain">
               <label htmlFor="login-switch">Start at login</label>
               <button
                 id="login-switch"
@@ -69,11 +71,11 @@ export default function Settings({ state, run, onOrbs }: { state: AppState; run:
               >
                 <span />
               </button>
-            </div>
+            </div>}
           </div>
         </section>
 
-        <section className="section">
+        {!state.linkedDev && <section className="section">
           <h2 className="section-label">Amp orbs</h2>
           <div className="group">
             <div className="group-row">
@@ -86,7 +88,7 @@ export default function Settings({ state, run, onOrbs }: { state: AppState; run:
               </button>
             </div>
           </div>
-        </section>
+        </section>}
 
         {state.update && <UpdatesSection update={state.update} />}
       </div>

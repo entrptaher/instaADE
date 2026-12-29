@@ -116,9 +116,21 @@ InstaADE was called Instabox until v0.1.6. The bundle identifier `sh.instabox.br
 
 ### Local macOS development
 
+For everyday work, leave the signed-in **InstaADE Preview** running and use `bun run dev:local` for hot reload. Quit a running copy of **InstaADE Dev** first. `bun run build:dev` builds its standalone debug bundle. Look for **Dev** in the menu bar. These commands use the macOS-only `sh.instabox.bridge.dev` configuration. If the desktop account list changes or Preview restarts, reopen Dev.
+
+Dev uses Preview's existing private CLI connection. It opens a separate, temporary loopback session per signed-in account and keeps the sessions in memory. Each session ends when Dev disconnects. Dev keeps its own settings and SSH state, leaves the real CLI socket to Preview, and skips automatic sandbox sync and SSH host renewal. Sign-ins, CLI installation, login items, MCP and Amp orb setup stay in Preview. **Sandbox actions in Dev are live.** For a UI with sample data only, use `bun run dev` in a browser.
+
+The local signing certificate alone cannot guarantee access to saved logins after a rebuild. macOS can also check the exact binary hash. Keep the authorized copy of Preview in place when iterating on Dev. If you need to rebuild Preview itself, keep a backup of the authorized app before replacing it.
+
+### Signing a local Preview
+
 Run `bun run preview:local --init` on first setup, then `bun run preview:local` for later builds. This signs the debug bundle in `src-tauri/target/debug/bundle/macos` without installing or launching it. The first run creates a local code-signing certificate called **InstaADE Local Preview** in your login keychain. macOS may ask to let `codesign` use its private key. The certificate is for this Mac only. It grants no system trust and has no role in publishing builds.
 
-The signer checks both the Preview identifier and the certificate fingerprint. A missing or ambiguous identity stops signing. Reuse the same identity so that Keychain can recognize a new build. Moving from an ad-hoc build or a different certificate can prompt once per saved item. Let any pending prompts finish before quitting Preview for an update. Run the installed bundle from `~/Applications`.
+The signer checks both the Preview identifier and the certificate fingerprint. A missing or ambiguous identity stops signing. Run the installed bundle from `~/Applications`.
+
+macOS debug builds keep Keychain dialogs off in the app process, including on background workers. Already approved logins stay in the login keychain. If it is locked, unlock it and click **Try again**. For deliberate authorization of a new Preview binary, quit Preview and launch it with `open --env INSTAADE_KEYCHAIN_PROMPTS=1 "$HOME/Applications/InstaADE Preview.app"`. The next normal launch is quiet again. Release builds keep the normal macOS prompts.
+
+Local macOS Preview keeps ordinary SSH tokens in a separate Keychain entry per account (`ssh-tokens-local-preview` with the usual account suffix). These entries are created on demand. It leaves legacy ordinary SSH entries untouched and keeps the same background entries for existing hosts. If access is blocked, a quiet build stops the SSH operation before it can request a replacement token.
 
 ### Pull request previews
 

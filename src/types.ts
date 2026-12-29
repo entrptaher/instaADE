@@ -292,6 +292,7 @@ export interface AccountView {
 export interface AppState {
   /** Moves on with every state the back end sends: one with a lower number came late. */
   seq: number;
+  linkedDev?: boolean;
   /** The account of this computer the rest of the state is about. While a new account signs
    * in, it is not in accounts yet. */
   accountId: string;

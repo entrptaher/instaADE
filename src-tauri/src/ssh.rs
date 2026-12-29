@@ -73,6 +73,9 @@ pub struct KeyringSshStore {
 }
 
 const SSH_ACCOUNT: &str = "ssh-tokens";
+// Only local macOS Preview builds use this cache. A previous ad-hoc build's
+// ordinary tokens may require separate password prompts for every account.
+const LOCAL_PREVIEW_SSH_ACCOUNT: &str = "ssh-tokens-local-preview";
 const BACKGROUND_ACCOUNT: &str = "ssh-tokens-background";
 
 type TokenMap = HashMap<String, SshToken>;
@@ -86,16 +89,25 @@ impl KeyringSshStore {
         }
     }
 
-    fn account(kind: Kind) -> &'static str {
+    fn account(kind: Kind, service: &str, mac_debug: bool) -> &'static str {
         match kind {
+            Kind::Ordinary if mac_debug && service == "sh.instabox.bridge.preview" => {
+                LOCAL_PREVIEW_SSH_ACCOUNT
+            }
             Kind::Ordinary => SSH_ACCOUNT,
             Kind::Background => BACKGROUND_ACCOUNT,
         }
     }
 
     fn entry(&self, kind: Kind) -> std::result::Result<keyring::Entry, String> {
-        let name = crate::accounts::entry_name(Self::account(kind), &self.account);
-        keyring::Entry::new(crate::keychain_service(), &name).map_err(|e| e.to_string())
+        let service = crate::keychain_service();
+        let base = Self::account(
+            kind,
+            service,
+            cfg!(all(target_os = "macos", debug_assertions)),
+        );
+        let name = crate::accounts::entry_name(base, &self.account);
+        keyring::Entry::new(service, &name).map_err(|e| e.to_string())
     }
 
     fn read(&self, kind: Kind) -> std::result::Result<TokenMap, String> {
@@ -209,11 +221,24 @@ pub async fn token_and_save(
     gate: &dyn Gate,
     margin: Duration,
 ) -> Result<(SshToken, std::result::Result<(), String>)> {
-    // A broken store only costs a fresh token, so treat a load failure as a miss.
-    if let Ok(Some(t)) = store.load(id, kind)
-        && t.expires_at.is_some_and(|e| e > Utc::now() + margin)
-    {
-        return Ok((t, Ok(())));
+    match store.load(id, kind) {
+        Ok(Some(t)) if t.expires_at.is_some_and(|e| e > Utc::now() + margin) => {
+            return Ok((t, Ok(())));
+        }
+        // A locked cache is not an empty cache. Don't replace a background
+        // host's token on each timer tick while interaction is disabled.
+        Err(_) if crate::quiet_keychain() => {
+            return Err(Error {
+                status: 0,
+                code: "keychain_unavailable".into(),
+                message: "Could not read the SSH cache. Unlock the login keychain and try again."
+                    .into(),
+                retryable: false,
+                retry_after: None,
+            });
+        }
+        // Normal interactive builds can still use a fresh token if storage fails.
+        _ => {}
     }
     let background = kind == Kind::Background;
     let t = client
@@ -682,6 +707,64 @@ mod tests {
             host_key_fingerprint: None,
             background: false,
         }
+    }
+
+    #[test]
+    fn local_preview_isolates_only_the_ordinary_ssh_cache() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.preview.conf.json")).unwrap();
+        let preview = conf["identifier"].as_str().unwrap();
+        let name = KeyringSshStore::account;
+        assert_eq!(
+            name(Kind::Ordinary, preview, true),
+            LOCAL_PREVIEW_SSH_ACCOUNT
+        );
+        assert_eq!(name(Kind::Ordinary, preview, false), SSH_ACCOUNT);
+        assert_eq!(
+            name(Kind::Ordinary, crate::APP_IDENTIFIER, true),
+            SSH_ACCOUNT
+        );
+        assert_eq!(
+            name(Kind::Ordinary, crate::APP_IDENTIFIER, false),
+            SSH_ACCOUNT
+        );
+        assert_eq!(name(Kind::Background, preview, true), BACKGROUND_ACCOUNT);
+        assert_ne!(
+            crate::accounts::entry_name(LOCAL_PREVIEW_SSH_ACCOUNT, "main"),
+            crate::accounts::entry_name(LOCAL_PREVIEW_SSH_ACCOUNT, "0123456789ab"),
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn quiet_keychain_never_renews_a_locked_ssh_cache() {
+        if !crate::tests::quiet_process(
+            "ssh::tests::quiet_keychain_never_renews_a_locked_ssh_cache",
+        ) {
+            return;
+        }
+
+        struct Locked;
+        impl SshTokenStore for Locked {
+            fn load(&self, _: &str, _: Kind) -> std::result::Result<Option<SshToken>, String> {
+                Err("interaction required".into())
+            }
+            fn save(&self, _: &str, _: Kind, _: &SshToken) -> std::result::Result<(), String> {
+                panic!("unexpected save")
+            }
+            fn clear_all(&self) -> std::result::Result<(), String> {
+                panic!("unexpected clear")
+            }
+        }
+        let server = MockServer::start().await;
+        let client = client(&server);
+        for kind in [Kind::Ordinary, Kind::Background] {
+            let error = token(&client, &Locked, "m1", kind, &crate::gate::Open)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, "keychain_unavailable");
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     fn body_for(t: &SshToken) -> serde_json::Value {

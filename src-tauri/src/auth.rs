@@ -494,6 +494,16 @@ impl Stored {
         if self.dead.load(Ordering::SeqCst) {
             return Err(signed_out());
         }
+        // A refresh invalidates the saved token. In a noninteractive build a
+        // locked Keychain cannot ask to unlock, so defer rotation until it can
+        // be read again. Leave the session and its current tokens intact.
+        if crate::quiet_keychain() && self.store.load().is_err() {
+            return Err(local_err(
+                "keychain_unavailable",
+                "Unlock the login keychain to refresh your sign-in.",
+                false,
+            ));
+        }
         let url = endpoint(&self.base, &["refresh"])?;
         let body = serde_json::json!({ "refreshToken": cur.refresh_token });
         match post::<Tokens>(&self.http, url, body).await {
@@ -838,6 +848,60 @@ mod tests {
         fn clear(&self) -> std::result::Result<(), String> {
             Ok(())
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn quiet_keychain_defers_rotation_until_unlocked() {
+        if !crate::tests::quiet_process(
+            "auth::tests::quiet_keychain_defers_rotation_until_unlocked",
+        ) {
+            return;
+        }
+
+        struct Locked(MemoryStore, AtomicBool);
+        impl TokenStore for Locked {
+            fn load(&self) -> std::result::Result<Option<Tokens>, String> {
+                if self.1.load(Ordering::SeqCst) {
+                    return Err("locked".into());
+                }
+                self.0.load()
+            }
+            fn save(&self, tokens: &Tokens) -> std::result::Result<(), String> {
+                assert!(!self.1.load(Ordering::SeqCst));
+                self.0.save(tokens)
+            }
+            fn clear(&self) -> std::result::Result<(), String> {
+                panic!("a locked account must stay signed in")
+            }
+        }
+
+        let server = MockServer::start().await;
+        let new = tokens("iba_new", "ibr_new", 3600);
+        Mock::given(method("POST"))
+            .and(path("/v1/auth/refresh"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(tokens_json(&new)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let old = tokens("iba_old", "ibr_old", 5);
+        let store = Arc::new(Locked(
+            MemoryStore::with(old.clone()),
+            AtomicBool::new(false),
+        ));
+        let session =
+            Session::load_from(&Url::parse(&server.uri()).unwrap(), None, store.clone()).unwrap();
+        store.1.store(true, Ordering::SeqCst);
+        assert_eq!(
+            session.bearer().await.unwrap_err().code,
+            "keychain_unavailable"
+        );
+        assert!(server.received_requests().await.unwrap().is_empty());
+        assert_eq!(store.0.load().unwrap(), Some(old));
+        assert!(!session.is_signed_out());
+        store.1.store(false, Ordering::SeqCst);
+        assert_eq!(session.bearer().await.unwrap(), "iba_new");
+        assert_eq!(store.0.load().unwrap(), Some(new));
     }
 
     #[tokio::test]

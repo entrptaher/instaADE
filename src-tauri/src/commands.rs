@@ -30,6 +30,15 @@ use crate::updater::Updater;
 type Shared<'a> = State<'a, Arc<Accounts>>;
 type Res<T> = Result<T, ErrorView>;
 
+fn require_owner() -> Res<()> {
+    if crate::linked_dev() {
+        return Err(ErrorView::other(
+            "Manage accounts, integrations and the CLI in InstaADE Preview.",
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn get_state(accounts: Shared<'_>) -> AppState {
     accounts.state()
@@ -37,6 +46,7 @@ pub fn get_state(accounts: Shared<'_>) -> AppState {
 
 #[tauri::command]
 pub async fn sign_in(accounts: Shared<'_>, account: String, provider: String) -> Res<()> {
+    require_owner()?;
     let core = accounts.named(&account)?;
     let Some(p) = parse_provider(&provider) else {
         return core.settle(Err(ErrorView::other("Unknown sign-in provider")));
@@ -46,6 +56,7 @@ pub async fn sign_in(accounts: Shared<'_>, account: String, provider: String) ->
 
 #[tauri::command]
 pub async fn sign_out(accounts: Shared<'_>, account: String) -> Res<()> {
+    require_owner()?;
     accounts.sign_out(&account).await
 }
 
@@ -58,6 +69,7 @@ pub async fn switch_account(accounts: Shared<'_>, account: String) -> Res<()> {
 /// Shows the sign-in of one more account. The others stay as they are.
 #[tauri::command]
 pub async fn add_account(accounts: Shared<'_>) -> Res<()> {
+    require_owner()?;
     accounts.add().await
 }
 
@@ -70,6 +82,7 @@ pub async fn cancel_add_account(accounts: Shared<'_>) -> Res<()> {
 /// Try again on the sign-in, after the keychain did not give the saved one.
 #[tauri::command]
 pub async fn read_sign_ins(accounts: Shared<'_>) -> Res<()> {
+    require_owner()?;
     accounts.read_again().await;
     Ok(())
 }
@@ -237,28 +250,35 @@ pub async fn set_auto_sleep(accounts: Shared<'_>, id: String, seconds: i64) -> R
 /// Sets Amp orbs up in the selected workspace, or repairs them.
 #[tauri::command]
 pub async fn orbs_set_up(accounts: Shared<'_>, account: String) -> Res<()> {
+    require_owner()?;
     accounts.named(&account)?.orbs_set_up().await
 }
 
 /// Reads the Amp orbs provider's status into the state.
 #[tauri::command]
 pub async fn orbs_refresh(accounts: Shared<'_>, account: String) -> Res<()> {
+    if crate::linked_dev() {
+        return Ok(());
+    }
     accounts.named(&account)?.orbs_refresh().await
 }
 
 /// Opens the terminal on the provider that signs in to Amp.
 #[tauri::command]
 pub async fn orbs_sign_in(accounts: Shared<'_>, account: String) -> Res<()> {
+    require_owner()?;
     accounts.named(&account)?.orbs_sign_in().await
 }
 
 #[tauri::command]
 pub async fn orbs_rebuild_image(accounts: Shared<'_>, account: String) -> Res<()> {
+    require_owner()?;
     accounts.named(&account)?.orbs_rebuild_image().await
 }
 
 #[tauri::command]
 pub async fn orbs_remove(accounts: Shared<'_>, account: String) -> Res<()> {
+    require_owner()?;
     accounts.named(&account)?.orbs_remove().await
 }
 
@@ -360,6 +380,7 @@ pub async fn open_ssh(accounts: Shared<'_>, id: String) -> Res<()> {
 
 #[tauri::command]
 pub async fn add_mcp(accounts: Shared<'_>, account: String, client: String) -> Res<()> {
+    require_owner()?;
     let Some(c) = parse_mcp_client(&client) else {
         return accounts
             .named(&account)?
@@ -388,11 +409,13 @@ pub async fn cli_status(app: AppHandle) -> Res<cli_install::Status> {
 
 #[tauri::command]
 pub async fn install_cli(app: AppHandle) -> Res<cli_install::Status> {
+    require_owner()?;
     cli(app, true).await
 }
 
 #[tauri::command]
 pub fn set_start_at_login(app: AppHandle, accounts: Shared<'_>, on: bool) -> Res<()> {
+    require_owner()?;
     let core = accounts.shown();
     if on {
         match login::enable(&app) {
@@ -489,6 +512,7 @@ pub fn cli_selection() -> Res<crate::cli_shared::Selection> {
 
 #[tauri::command]
 pub async fn set_cli_selection(follow: bool, shell: bool) -> Res<crate::cli_shared::Selection> {
+    require_owner()?;
     tokio::task::spawn_blocking(move || cli_install::select(follow, shell))
         .await
         .map_err(|e| ErrorView::other(e.to_string()))?

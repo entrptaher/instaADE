@@ -557,6 +557,9 @@ pub fn build(app: &AppHandle, accounts: Arc<Accounts>) -> tauri::Result<()> {
     {
         let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?;
         builder = builder.icon(icon).icon_as_template(true);
+        if crate::linked_dev() {
+            builder = builder.title("Dev").tooltip("InstaADE Dev");
+        }
     }
     // Elsewhere nothing tints it, and the black template would vanish on a dark taskbar.
     #[cfg(not(target_os = "macos"))]

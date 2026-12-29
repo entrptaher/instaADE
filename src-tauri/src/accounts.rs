@@ -433,6 +433,7 @@ impl Inner {
         let shown = self.shown_core().state();
         AppState {
             seq: self.seq,
+            linked_dev: crate::linked_dev(),
             account_id: self.shown.clone(),
             accounts: self.views(),
             // A list that cannot be read stays a problem until the user repairs it.
@@ -508,6 +509,37 @@ impl Accounts {
             Ok(s) => (s, None),
             Err(e) => (None, Some(e)),
         };
+        Self::from_list(parts, saved, unreadable)
+    }
+
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    pub(crate) fn linked(
+        parts: Parts,
+        links: &[crate::local_dev::Link],
+    ) -> anyhow::Result<Arc<Self>> {
+        anyhow::ensure!(!links.is_empty(), "No signed-in Preview accounts");
+        let rows = links
+            .iter()
+            .enumerate()
+            .map(|(n, link)| SavedAccount {
+                id: if n == 0 { MAIN.into() } else { new_id() },
+                user_id: Some(link.account.user_id),
+                login: Some(link.account.login.clone()),
+            })
+            .collect();
+        let saved = Saved {
+            shown: Some(MAIN.into()),
+            accounts: rows,
+            ended: vec![],
+        };
+        let accounts = Self::from_list(parts, Some(saved), None);
+        for (core, link) in accounts.cores().iter().zip(links) {
+            core.attach_dev(link)?;
+        }
+        Ok(accounts)
+    }
+
+    fn from_list(parts: Parts, saved: Option<Saved>, unreadable: Option<String>) -> Arc<Accounts> {
         let mut listed = saved.clone().unwrap_or_default();
         let on_disk = !listed.accounts.is_empty();
         if listed.accounts.is_empty() {
@@ -856,7 +888,7 @@ impl Accounts {
     }
 
     async fn check_orbs_if_hidden(&self, core: &Arc<Core>) {
-        if !Arc::ptr_eq(core, &self.shown()) && core.glance().signed_in {
+        if !crate::linked_dev() && !Arc::ptr_eq(core, &self.shown()) && core.glance().signed_in {
             let _ = core.orbs_refresh().await;
         }
     }
@@ -1844,6 +1876,10 @@ pub(crate) mod tests {
 
         /// The app starts, its cores without their timers.
         fn launch(&self) -> Arc<Accounts> {
+            Accounts::new(self.parts())
+        }
+
+        fn parts(&self) -> Parts {
             let (base, home) = (self.base.clone(), self.dir.path().to_path_buf());
             let (ssh, connected) = (self.ssh.clone(), self.connected.clone());
             let popped = self.popped.clone();
@@ -1852,7 +1888,7 @@ pub(crate) mod tests {
             let (keeps, asks) = (self.keeps.clone(), self.asks.clone());
             let (closes, asks_read) = (self.closes.clone(), self.asks_read.clone());
             let (keeps_key, locks) = (self.keeps_key.clone(), self.locked.clone());
-            Accounts::new(Parts {
+            Parts {
                 base: self.base.clone(),
                 file: self.file(),
                 build: Arc::new(move |seat: Seat| {
@@ -1895,7 +1931,7 @@ pub(crate) mod tests {
                 publish: Arc::new(move |s: &AppState| got.lock().unwrap().push(s.clone())),
                 visible: Arc::new(|| true),
                 api_key: self.api_key.load(SeqCst),
-            })
+            }
         }
 
         /// The app starts and reads the saved sign-ins, as `start` does without the search for
@@ -2051,6 +2087,46 @@ pub(crate) mod tests {
         // And the list is saved now, with no secret in it.
         let file = std::fs::read_to_string(c.file()).unwrap();
         assert!(file.contains("alex") && !file.contains("at-alex"), "{file}");
+    }
+
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    #[tokio::test]
+    async fn linked_dev_restarts_with_two_live_accounts_and_no_keychain() {
+        let owner = Computer::new().await;
+        let preview = owner.two().await;
+        let dir = owner.dir.path().join("cli");
+        let listener = tokio::spawn({
+            let dir = dir.clone();
+            let preview = preview.clone();
+            async move { crate::cli_bridge::listen(&dir, preview).await.unwrap() }
+        });
+        until("desktop socket", || dir.join("desktop.sock").exists()).await;
+        let dev = Computer::new().await;
+        dev.locked.store(true, SeqCst);
+        let before = std::fs::read(owner.file()).unwrap();
+        for _ in 0..2 {
+            let links = tokio::task::spawn_blocking({
+                let dir = dir.clone();
+                move || crate::local_dev::connect(&dir)
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            let app = Accounts::linked(dev.parts(), &links).unwrap();
+            for core in app.cores() {
+                core.refresh(true).await;
+            }
+            assert_eq!(list(&app), ["*bo SignedIn", "alex SignedIn"]);
+            assert_eq!(names(&app), ["m-bo"]);
+            app.switch(&id_of(&app, "alex")).await.unwrap();
+            assert_eq!(names(&app), ["m-alex"]);
+            assert_eq!(names(&preview), ["m-bo"]);
+            assert_eq!(std::fs::read(owner.file()).unwrap(), before);
+            let disk = std::fs::read_to_string(dev.file()).unwrap();
+            assert!(!disk.contains("ibk_") && !disk.contains("at-") && !disk.contains("rt-"));
+            assert!(owner.world.0.lock().unwrap().logged_out.is_empty());
+        }
+        listener.abort();
     }
 
     #[cfg(unix)]

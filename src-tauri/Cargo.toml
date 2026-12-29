@@ -57,6 +57,8 @@ tauri-plugin-autostart = "2"
 # quit (NSRunningApplication) and moving it to the Trash (NSFileManager, libc). Also whether
 # cmux runs (NSRunningApplication). Tauri and the autostart plugin already depend on these.
 [target.'cfg(target_os = "macos")'.dependencies]
+# The same Security framework as keyring, for noninteractive local builds.
+security-framework = "3"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSRunningApplication"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSError", "NSFileManager", "NSString", "NSURL"] }

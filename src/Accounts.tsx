@@ -7,7 +7,7 @@ import SelectMenu from "./SelectMenu";
 import type { AccountView, AppState } from "./types";
 import unfold from "./assets/main-view/unfold.svg";
 
-type Accounts = Pick<AppState, "accounts" | "accountId">;
+type Accounts = Pick<AppState, "accounts" | "accountId" | "linkedDev">;
 
 /** The login, or what stands for it until the server named the user. `only`: no other account is
  * here, so nothing must tell them apart. */
@@ -74,7 +74,7 @@ export function AccountSwitcher({ state, run, name }: { state: Accounts; run: Ru
             ),
           };
         }),
-        {
+        ...(state.linkedDev ? [] : [{
           value: ADD,
           label: "Add account",
           content: (
@@ -85,7 +85,7 @@ export function AccountSwitcher({ state, run, name }: { state: Accounts; run: Ru
               <span className="selection-label">Add account</span>
             </>
           ),
-        },
+        }]),
       ]}
     >
       <span className="account-mark">
@@ -115,9 +115,9 @@ export function AccountsSection({ state, run }: { state: Accounts; run: Run }) {
     <section className="section">
       <div className="section-head">
         <h2 className="section-label">{several ? "Accounts" : "Account"}</h2>
-        <button ref={add} className="btn" onClick={() => run(() => addAccount())}>
+        {!state.linkedDev && <button ref={add} className="btn" onClick={() => run(() => addAccount())}>
           Add account
-        </button>
+        </button>}
       </div>
       <ul className="group" aria-label="Accounts">
         {state.accounts.map((a) => {
@@ -146,7 +146,7 @@ export function AccountsSection({ state, run }: { state: Accounts; run: Run }) {
                     {out ? "Sign in" : "Switch"}
                   </button>
                 )}
-                <button
+                {!state.linkedDev && <button
                   className="btn"
                   aria-label={several ? `${end} ${name}` : undefined}
                   onClick={(e) => {
@@ -157,7 +157,7 @@ export function AccountsSection({ state, run }: { state: Accounts; run: Run }) {
                   }}
                 >
                   {end}
-                </button>
+                </button>}
               </div>
             </li>
           );
