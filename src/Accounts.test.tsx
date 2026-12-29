@@ -33,6 +33,7 @@ let answers: Record<string, () => unknown> = {};
 function show(state: AppState) {
   invoke.mockImplementation((cmd: string) => {
     if (cmd in answers) return Promise.resolve().then(answers[cmd]);
+    if (cmd === "cli_status") return Promise.resolve({ state: "missing" });
     return Promise.resolve(cmd === "get_state" ? state : undefined);
   });
   return render(<App />);

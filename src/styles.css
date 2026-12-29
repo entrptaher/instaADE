@@ -1213,6 +1213,14 @@ pre.banner-text {
 .settings-view .group {
   background: var(--card);
 }
+.cli-row {
+  padding-block: 8px;
+  overflow-wrap: anywhere;
+}
+.cli-row .ok {
+  flex-shrink: 0;
+  margin-right: 4px;
+}
 .group-row.plain {
   padding: 0 10px;
 }

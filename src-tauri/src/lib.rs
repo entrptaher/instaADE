@@ -4,6 +4,7 @@ pub mod agents;
 pub mod api;
 pub mod app;
 pub mod auth;
+mod cli_install;
 pub mod clipboard;
 pub mod commands;
 pub mod connected;
@@ -336,6 +337,8 @@ pub fn run() {
             commands::open_ssh,
             commands::add_mcp,
             commands::set_start_at_login,
+            commands::cli_status,
+            commands::install_cli,
             commands::trash_old_app,
             commands::dismiss_old_app,
             commands::open_url,

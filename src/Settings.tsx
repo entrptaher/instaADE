@@ -2,6 +2,7 @@ import { AccountsSection } from "./Accounts";
 import { setStartAtLogin } from "./api";
 import { isConnected, orbsProvider } from "./AmpOrbs";
 import { CheckAdesButton } from "./AdeCards";
+import CliSection from "./CliSection";
 import { AdeBadge, COMING_SOON, terminalApp } from "./ades";
 import { cap, thisComputer } from "./common";
 import type { Run } from "./common";
@@ -22,6 +23,7 @@ export default function Settings({ state, run, onOrbs }: { state: AppState; run:
     <div className="scroll settings-view">
       <div className="stack">
         <AccountsSection state={state} run={run} />
+        <CliSection />
 
         <section className="section">
           <div className="section-head">

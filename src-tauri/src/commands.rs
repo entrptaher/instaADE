@@ -14,12 +14,13 @@
 
 use std::sync::Arc;
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::accounts::Accounts;
 use crate::ade::Ade;
 use crate::agents::Agent;
 use crate::app::{AppState, CreateArgs, StepsShown, parse_mcp_client, parse_provider};
+use crate::cli_install;
 use crate::errors::ErrorView;
 use crate::login;
 use crate::old_app;
@@ -365,6 +366,29 @@ pub async fn add_mcp(accounts: Shared<'_>, account: String, client: String) -> R
             .settle(Err(ErrorView::other("Unknown client")));
     };
     accounts.add_mcp(&account, c).await
+}
+
+// The destination, shell and binary are all chosen on the native side.
+async fn cli(app: AppHandle, install: bool) -> Res<cli_install::Status> {
+    let home = dirs::home_dir().ok_or_else(|| ErrorView::other("Cannot find your home folder"))?;
+    let config = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| ErrorView::other(e.to_string()))?;
+    tokio::task::spawn_blocking(move || cli_install::run(&home, &config, install))
+        .await
+        .map_err(|e| ErrorView::other(e.to_string()))?
+        .map_err(|e| ErrorView::other(format!("{e:#}")))
+}
+
+#[tauri::command]
+pub async fn cli_status(app: AppHandle) -> Res<cli_install::Status> {
+    cli(app, false).await
+}
+
+#[tauri::command]
+pub async fn install_cli(app: AppHandle) -> Res<cli_install::Status> {
+    cli(app, true).await
 }
 
 #[tauri::command]

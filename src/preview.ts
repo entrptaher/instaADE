@@ -431,10 +431,16 @@ async function previewCreate(args: Record<string, unknown>) {
   emitPreview();
 }
 
+let cliInstalled = false;
+
 export async function invokePreview(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
   const patchSandbox = (patch: Partial<SandboxView>) => setSandbox(String(args.id), patch);
   switch (command) {
     case "get_state": return structuredClone(state);
+    case "cli_status": return cliInstalled ? { state: "ready", instabox: true, activate: null } : { state: "missing" };
+    case "install_cli":
+      cliInstalled = true;
+      return { state: "ready", instabox: true, activate: null };
     case "agent_status": return false;
     // GitHub: a running sandbox checked for the first time is signed out.
     case "github_status": {

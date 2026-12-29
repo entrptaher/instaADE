@@ -82,6 +82,7 @@ function show(over: Partial<AppState>, sandboxes: Partial<SandboxView>[] = [], a
   invoke.mockImplementation((cmd: string, args: Record<string, unknown>) => {
     if (answers[cmd]) return Promise.resolve().then(() => answers[cmd](args));
     if (cmd === "get_state") return Promise.resolve(state);
+    if (cmd === "cli_status") return Promise.resolve({ state: "missing" });
     if (cmd === "agent_status") return Promise.resolve(false);
     if (cmd === "ssh_command") return Promise.resolve("ssh dev-1@ssh.instabox.sh");
     return Promise.resolve();
@@ -1058,6 +1059,53 @@ test("settings: no section for agents on this Mac, whatever their MCP state", as
   expect(screen.queryByRole("button", { name: "Add" })).toBeNull();
   expect(screen.queryByText("Added")).toBeNull();
   expect(calls("add_mcp").length).toBe(0);
+});
+
+test("command line: one click installs once and offers the current terminal a PATH command", async () => {
+  const user = userEvent.setup();
+  const activate = 'export PATH="$PATH:$HOME/.local/bin"';
+  let finish!: (status: unknown) => void;
+  show({}, [{}], { install_cli: () => new Promise((resolve) => { finish = resolve; }) });
+  await openSettings();
+  expect(calls("install_cli")).toHaveLength(0);
+  const add = await screen.findByRole("button", { name: "Add to PATH" }) as HTMLButtonElement;
+  await user.dblClick(add);
+  expect(add.disabled).toBe(true);
+  expect(calls("install_cli")).toEqual([["install_cli"]]);
+  await act(async () => finish({ state: "ready", instabox: true, activate }));
+  expect(screen.getByText("On PATH")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add to PATH" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Copy command" }));
+  expect(await navigator.clipboard.readText()).toBe(activate);
+  expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
+});
+
+test("command line: an existing installation reports a missing instabox without reinstalling", async () => {
+  show({}, [{}], { cli_status: () => ({ state: "ready", instabox: false, activate: null }) });
+  await openSettings();
+  expect(await screen.findByText("On PATH")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Get instabox" }));
+  expect(invoke).toHaveBeenCalledWith("open_url", { url: "https://instabox.sh/docs/quickstart" });
+  expect(screen.queryByRole("button", { name: "Copy command" })).toBeNull();
+  expect(calls("install_cli")).toHaveLength(0);
+});
+
+test("command line: an update failure stays in Settings and can be retried", async () => {
+  let first = true;
+  show({}, [{}], {
+    cli_status: () => ({ state: "update" }),
+    install_cli: () => {
+      if (!first) return { state: "ready", instabox: true, activate: null };
+      first = false;
+      throw { kind: "other", message: "Cannot write this folder" };
+    },
+  });
+  await openSettings();
+  await userEvent.click(await screen.findByRole("button", { name: "Update CLI" }));
+  expect(await screen.findByText("Cannot write this folder")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(await screen.findByText("On PATH")).toBeTruthy();
+  expect(calls("install_cli")).toHaveLength(2);
 });
 
 // ---- updates of InstaADE ----

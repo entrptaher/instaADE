@@ -63,6 +63,12 @@ You need macOS, Windows (x64), or Linux (x64 or arm64), an [instabox](https://in
 - Run each [Amp](https://ampcode.com) thread on its own sandbox as an Amp orb, set up in one click on a paid plan. See [docs/amp-orbs.md](docs/amp-orbs.md).
 - Starts at login, and updates itself from **Update** in Settings
 
+## Use InstaADE in a terminal
+
+In **Settings → Command line**, click **Add to PATH**. InstaADE installs the bundled `instaade` command in `~/.local/bin` for your user. Open a new terminal and try `instaade profile help`. On macOS and Linux, if PATH changed, **Copy command** lets you use it in an open terminal too.
+
+Sandbox commands use the [instabox CLI](https://instabox.sh/docs/quickstart). For example, `instaade ls` uses your usual instabox login. For a separate login, run `instaade profile login work`, then `instaade --profile work ls`. The installer leaves your logins, SSH settings and any existing `instabox` command alone. After an app update, **Update CLI** appears here if the bundled command has changed.
+
 ## Several accounts
 
 <p align="center">

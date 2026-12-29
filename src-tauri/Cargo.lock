@@ -2173,6 +2173,7 @@ dependencies = [
  "uuid",
  "which",
  "windows-registry",
+ "windows-sys 0.61.2",
  "wiremock",
 ]
 

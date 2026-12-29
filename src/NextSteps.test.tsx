@@ -36,6 +36,7 @@ function show(nextSteps: NextStepView[]) {
   const state: AppState = { ...(structuredClone(fixture) as AppState), progress: null, oldApp: null, error: null, update: null, t3Switch: null, nextSteps };
   invoke.mockImplementation((cmd: string) => {
     if (cmd === "get_state") return Promise.resolve(state);
+    if (cmd === "cli_status") return Promise.resolve({ state: "missing" });
     if (cmd === "agent_status") return Promise.resolve(false);
     return Promise.resolve();
   });

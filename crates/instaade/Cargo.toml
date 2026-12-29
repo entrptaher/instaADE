@@ -1,0 +1,20 @@
+[package]
+name = "instaade-cli"
+version = "0.1.0"
+description = "instaade CLI: instabox wrapper with named profiles and per-thread headless sandboxes"
+license = "MIT"
+edition = "2024"
+
+# Standalone workspace so building this CLI never touches the Tauri app's target dir or lockfile.
+[workspace]
+
+[[bin]]
+name = "instaade"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

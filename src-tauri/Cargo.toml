@@ -27,6 +27,7 @@ uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
 url = "2"
 dirs = "6"
+tempfile = "3"
 which = "7"
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 toml_edit = "0.22"
@@ -45,6 +46,7 @@ base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
 windows-registry = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }
 
 # The login item before macOS 13. On Windows it would write the machine's Run entry when the
 # app runs as administrator, so `login` writes the current user's itself there.
@@ -63,7 +65,6 @@ libc = "0.2"
 
 [dev-dependencies]
 wiremock = "0.6"
-tempfile = "3"
 
 # A mock app, so the updater plugin runs in tests. Not on Windows, where such a test binary
 # does not start.

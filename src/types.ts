@@ -332,3 +332,8 @@ export interface AppState {
   startAtLogin: boolean;
   update: UpdateView | null;
 }
+
+/** The desktop app installs the CLI once per computer user, across all accounts. */
+export type CliStatus =
+  | { state: "missing" | "update" | "needsPath" }
+  | { state: "ready"; instabox: boolean; activate: string | null };
