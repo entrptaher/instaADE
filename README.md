@@ -5,7 +5,7 @@
 
   <h1>InstaADE</h1>
 
-  <p>Run your ADE (agentic development environment) on an instabox sandbox, from your menu bar or system tray.<br>Works with T3 Code, cmux, Orca, Paradev, Paseo, Herdr, Amp and Rex.</p>
+  <p>Connect your local coding apps to Linux sandboxes on InstaBox.<br>Create, connect, monitor and pause machines from the menu bar or system tray.</p>
 
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
@@ -14,15 +14,15 @@
   </p>
 </div>
 
-## Two accounts, both with a `dev-1`
+[![InstaADE connects T3 Code on a Mac to a Linux machine on InstaBox. Watch the project overview.](docs/media/overview.png)](docs/media/overview.mp4)
 
-[![InstaADE terminal picker showing two dev-1 machines, each with its own account and machine ID](docs/media/workspace-picker.png)](docs/media/instaade.mp4)
+[Watch the 35.5-second overview](docs/media/overview.mp4) · [English captions](docs/media/overview.vtt) · [Workspace guide](docs/workspace-guide.md)
 
-[Watch the 22.5-second demo](docs/media/instaade.mp4) · [English captions](docs/media/instaade.vtt) · [Workspace guide](docs/workspace-guide.md)
+Keep your editor on your computer and run your agent, tests and builds in the cloud. Choose a workspace, start a sandbox from a Linux template or snapshot, or connect one you already have.
 
-Run `instaade ls --all -i` and type `dev-1`. Highlight a result to see its account, workspace and machine ID. **Enter prints the SSH command** without opening a connection or waking the machine. Run it when you’re ready. Switching accounts in the tray leaves that session on its original machine.
+For T3 Code, InstaADE sets up the server on the sandbox and pairs it with your desktop app. You can connect other tools, including Orca and Rex, to that same machine. Set an idle timer, check usage by sandbox, and pause the machine when you finish.
 
-The demo uses fictional accounts and sample costs. In **Usage → All accounts**, two people can see the same workspace. Count its usage once when combining costs across accounts.
+The video uses sample accounts, costs and setup events. The Linux and T3 service check ran on an existing sandbox. The terminal shows an alias in place of the account address.
 
 > **Branch preview.** The workspace controls and CLI shown here are in this branch. The release downloads below track upstream. See [local development](DEVELOPMENT.md#run-it) to run this version.
 
@@ -122,6 +122,16 @@ instaade --profile personal headless down chat-1
 ```
 
 Headless keys belong to their saved account and workspace. A missing or conflicting allocation stops the operation. `down` suspends the sandbox. Permanent removal requires `rm KEY --yes`. The Git check looks for local edits and unpublished commits under the home directory and /data. Back up any other files yourself before deleting. `--force` bypasses the Git check.
+
+### Two accounts, both with a `dev-1`
+
+[![InstaADE terminal picker showing two dev-1 machines, each with its own account and machine ID](docs/media/workspace-picker.png)](docs/media/instaade.mp4)
+
+[Watch the SSH picker walkthrough](docs/media/instaade.mp4) · [English captions](docs/media/instaade.vtt) · [Workspace guide](docs/workspace-guide.md)
+
+Run `instaade ls --all -i` and type `dev-1`. Highlight a result to see its account, workspace and machine ID. **Enter prints the SSH command** without opening a connection or waking the machine. Run it when you’re ready. Switching accounts in the tray leaves that session on its original machine.
+
+The demo uses fictional accounts and sample costs. In **Usage → All accounts**, two people can see the same workspace. Count its usage once when combining costs across accounts.
 
 ## Several accounts
 

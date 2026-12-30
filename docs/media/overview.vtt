@@ -1,0 +1,50 @@
+WEBVTT
+
+00:00:00.140 --> 00:00:02.300
+InstaADE is a menu bar app that connects
+
+00:00:02.300 --> 00:00:04.930
+your coding tools to cloud machines on InstaBox.
+
+00:00:05.010 --> 00:00:06.490
+I use T3 Code on my Mac,
+
+00:00:06.490 --> 00:00:08.160
+but I want the build running on Linux.
+
+00:00:08.250 --> 00:00:10.920
+I pick the team workspace, start from a snapshot,
+
+00:00:10.920 --> 00:00:12.930
+and set a 30-minute idle timer.
+
+00:00:13.070 --> 00:00:15.580
+InstaADE installs the matching T3 server
+
+00:00:15.580 --> 00:00:17.410
+and pairs it with my desktop.
+
+00:00:17.650 --> 00:00:18.950
+Here's the actual machine.
+
+00:00:19.100 --> 00:00:21.430
+Linux, with the T3 service running.
+
+00:00:21.660 --> 00:00:25.260
+I can connect Orca or Rex
+to that same box, too.
+
+00:00:25.570 --> 00:00:27.460
+One terminal command finds machines
+
+00:00:27.460 --> 00:00:29.650
+across my personal and work accounts.
+
+00:00:29.910 --> 00:00:31.250
+And back in the tray,
+
+00:00:31.250 --> 00:00:33.380
+I can check what each machine costs
+
+00:00:33.500 --> 00:00:35.220
+and pause it when I'm done.
