@@ -1,0 +1,27 @@
+WEBVTT
+
+00:00:00.210 --> 00:00:02.450
+Both accounts have a box called dev-1.
+
+00:00:02.730 --> 00:00:04.790
+Which one are you about to SSH into?
+
+00:00:05.020 --> 00:00:07.400
+Search across both. Pick the work one.
+
+00:00:07.730 --> 00:00:11.210
+You get a command with the profile
+and the machine ID.
+
+00:00:11.610 --> 00:00:15.150
+Switch accounts mid-session.
+That connection stays put.
+
+00:00:15.510 --> 00:00:16.850
+Now check spending.
+
+00:00:17.030 --> 00:00:19.320
+See that workspace under both logins?
+
+00:00:19.610 --> 00:00:22.130
+It's the same bill. Don't count it twice.

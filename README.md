@@ -14,12 +14,29 @@
   </p>
 </div>
 
+## Two accounts, both with a `dev-1`
+
+[![InstaADE terminal picker showing two dev-1 machines, each with its own account and machine ID](docs/media/workspace-picker.png)](docs/media/instaade.mp4)
+
+[Watch the 22.5-second demo](docs/media/instaade.mp4) · [English captions](docs/media/instaade.vtt) · [Workspace guide](docs/workspace-guide.md)
+
+Run `instaade ls --all -i` and type `dev-1`. Highlight a result to see its account, workspace and machine ID. **Enter prints the SSH command** without opening a connection or waking the machine. Run it when you’re ready. Switching accounts in the tray leaves that session on its original machine.
+
+The demo uses fictional accounts and sample costs. In **Usage → All accounts**, two people can see the same workspace. Count its usage once when combining costs across accounts.
+
+> **Branch preview.** The workspace controls and CLI shown here are in this branch. The release downloads below track upstream. See [local development](DEVELOPMENT.md#run-it) to run this version.
+
+<details>
+<summary>Sandbox list, ADE switcher and machine details</summary>
+
 <p align="center">
   <img src="docs/images/list.png" alt="Sandbox list in cmux mode" width="200">
   <img src="docs/images/switcher.png" alt="ADE switcher with No ADE, T3 Code, cmux, Orca, Paradev, Paseo, Herdr and Amp" width="200">
   <img src="docs/images/menu.png" alt="Sandbox actions in Paradev mode" width="200">
   <img src="docs/images/details.png" alt="Sandbox details with the GitHub sign-in offer, and T3 Code and cmux connected" width="200">
 </p>
+
+</details>
 
 ## Getting Started
 
@@ -57,7 +74,7 @@ You need macOS, Windows (x64), or Linux (x64 or arm64), an [instabox](https://in
 - Sandboxes sleep when idle, also with cmux, Orca, Paseo or Rex open, and stay awake while an agent works
 - Use several instabox accounts at once and switch between them
 - Pause, resume, resize and set auto sleep
-- See what the selected workspace used this month: its cost, its limits and the cost of each sandbox
+- Compare monthly usage across accounts, then inspect workspace limits and individual sandbox costs
 - Copy the SSH command or open it in a terminal
 - Sign in to Claude Code or Codex on the sandbox
 - Sign in to GitHub on the sandbox, so git can clone and push your private repos
@@ -117,7 +134,7 @@ Headless keys belong to their saved account and workspace. A missing or conflict
 2. Sign in. Your browser may still be signed in as the first account: then click **Copy sign-in link** while the sign-in waits, and open the link in a private window.
 3. Click your account again to switch. With two accounts or more, the tray menu also has **Account**.
 
-All accounts stay signed in and keep running, whichever one shows. A switch changes only what the popover and the tray menu show, and cancels an **Add account** that is not finished. Installs go on, SSH hosts and `ssh` logins keep working, and your ADEs stay connected to the sandboxes of every account, with no new setup. **Needs you** on an account means that an error or a next step waits there.
+All accounts stay signed in and keep running, whichever one shows. A switch changes the visible account and cancels an unfinished **Add account**. If you enabled **Follow the account menu**, new terminal commands can also use that selection. Installs go on, SSH hosts and `ssh` logins keep working, and your ADEs stay connected to the sandboxes of every account, with no new setup. **Needs you** on an account means that an error or a next step waits there.
 
 Several accounts are for work that must stay separate, such as a personal and a company account. Each keeps its own plan and limits. The [instabox terms](https://instabox.sh/terms) (section 2b) do not allow more accounts to get more out of the free plan.
 
