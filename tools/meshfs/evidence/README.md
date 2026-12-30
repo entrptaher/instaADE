@@ -1,14 +1,15 @@
 # Two live sandboxes · 30 December 2026
 
-[Working demo](demo-guided.mp4) · [Recorded benchmark](bench-guided.mp4) · [CLI guide](../README.md)
+[Working demo](demo-narrated.mp4) · [Recorded benchmark](bench-narrated.mp4) · [CLI guide](../README.md)
 
-The guided editions include on-screen explanations and highlight the lines to follow.
+The narrated videos use English voiceover generated with OpenAI Sound, timed to the on-screen highlights.
+For silent playback with the same highlights, use the [guided demo](demo-guided.mp4) and [guided benchmark](bench-guided.mp4).
 The original recordings are available with optional subtitle files.
 
 - [Original demo](demo.mp4) · [Demo subtitles](demo.srt)
 - [Original benchmark](bench.mp4) · [Benchmark subtitles](bench.srt)
 
-Both editions are silent, timed replays of real SSH output. The panels label the
+All editions replay real SSH output at the recorded pace. The panels label the
 host A and peer B. Command prompts and captions are supplied by the demo
 driver. [Demo events](demo.json) and [benchmark events](bench.json) record
 arrival time in seconds, panel and line. Output buffering means the two
