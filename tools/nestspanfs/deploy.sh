@@ -20,7 +20,7 @@ for box in "$1" "$2"; do
             echo "Move the existing shared directory before deploying." >&2; exit 1; }'
 done
 for box in "$1" "$2"; do
-    COPYFILE_DISABLE=1 tar -cf - nestspanfs install.sh bench.py | remote "$box" '
+    COPYFILE_DISABLE=1 tar -cf - nestspanfs install.sh bench.py api/*.mjs api/client.py api/package*.json | remote "$box" '
         set -eu; umask 077
         mkdir -p "$HOME/.local/share/nestspanfs/src"
         cd "$HOME/.local/share/nestspanfs/src"

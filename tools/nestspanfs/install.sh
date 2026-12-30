@@ -21,6 +21,15 @@ if ! command -v fusermount3 >/dev/null; then
     sudo -n apt-get install -y --no-install-recommends fuse3
 fi
 source_dir=$(cd "$(dirname "$0")" && pwd)
+node -e 'require("node:sqlite")'
+command -v npm >/dev/null
+mkdir -p "$base/src/api"
+for file in "$source_dir"/api/{*.mjs,client.py,package*.json}; do
+    if [[ ! "$file" -ef "$base/src/api/${file##*/}" ]]; then
+        install -m600 "$file" "$base/src/api/"
+    fi
+done
+npm ci --prefix "$base/src/api" --omit=dev --ignore-scripts --no-audit --no-fund
 tmp=$(mktemp -d "$base/install.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"

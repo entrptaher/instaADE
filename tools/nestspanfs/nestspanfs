@@ -3,9 +3,11 @@
 import argparse
 import asyncio
 import hashlib
+import hmac
 import json
 import os
 import re
+import runpy
 import secrets
 import shutil
 import socket
@@ -21,6 +23,26 @@ BASE = HOME / ".local/share/nestspanfs"
 # No moving an active database or looking for other vendors' configuration.
 if (BASE / "use-v1-layout").is_file():
     BASE = BASE.with_name("meshfs")
+API = HOME / ".local/share/nestspanfs/src/api"
+ACTIONS = (
+    "login",
+    "logout",
+    "get",
+    "put",
+    "ls",
+    "mkdir",
+    "mv",
+    "rm",
+    "history",
+    "restore",
+    "events",
+    "mirror",
+    "audit",
+    "usage",
+    "approve",
+    "revoke",
+    "prune",
+)
 BIN = BASE / "bin"
 PKG = BASE / "packages/usr"
 VOLUME = Path("/insta_volume")
@@ -34,6 +56,10 @@ ROLES = {
     "host": ["metadata", "gateway", "tunnel", "mount"],
     "peer": ["tunnel", "standby", "route", "mount"],
 }
+if (API / "server.mjs").is_file():
+    ROLES["host"].extend(["api", "observe"])
+    ROLES["peer"].append("observe")
+
 NAME = re.compile(r"(?:nestspanfs|meshfs)-[a-f0-9]{16}")
 KEY = re.compile(r"nodekey:[0-9a-f]{64}")
 
@@ -255,6 +281,14 @@ def storage_user(cfg):
 def service(cfg, job):
     require(job in ROLES[cfg["role"]] or job == "recovery", "Wrong role")
     os.environ["GOMAXPROCS"] = "2"
+    if job in ("api", "observe"):
+        wait_for(lambda: owned_mount(SHARED, cfg), "NestspanFS mount")
+        if job == "api":
+            node = shutil.which("node", path="/usr/local/bin:/usr/bin")
+            require(node, "Node.js is required")
+            run(node, API / "server.mjs", SHARED, BASE)
+        client = runpy.run_path(str(API / "client.py"))
+        return client["inotify"](SHARED, client["Client"](BASE))
     if job == "metadata":
         os.environ["LD_LIBRARY_PATH"] = str(PKG / "lib/x86_64-linux-gnu")
         run(PKG / "bin/valkey-server", BASE / "valkey.conf")
@@ -286,6 +320,7 @@ def service(cfg, job):
                 "--allow=" + (",".join(cfg["peers"]) or "none"),
                 "27341",
                 "27342",
+                "27346",
             )
         run(
             BIN / "tailcat",
@@ -295,6 +330,7 @@ def service(cfg, job):
             cfg["endpoint"],
             "27341",
             "27344:27342",
+            "27346",
         )
     if job == "route":
         asyncio.run(Router().serve())
@@ -334,7 +370,15 @@ def detach(path, cfg):
         sp.run(["fusermount3", "-u", path], check=True)
 
 
+def api_token(cfg):
+    # The peers already share a random, per-filesystem secret. Derive a
+    # separate API credential so HTTP clients never need the database password.
+    key = hmac.digest(cfg["metadata"].encode(), b"nestspanfs/api/v1", "sha256").hex()
+    atomic(BASE / "api-token", key + "\n")
+
+
 def start(cfg):
+    api_token(cfg)
     require_volume(cfg)
     system("enable", "--now", *map(unit, ROLES[cfg["role"]]))
     wait_for(lambda: owned_mount(SHARED, cfg), "JuiceFS")
@@ -342,6 +386,10 @@ def start(cfg):
 
 
 def stop(cfg):
+    if "observe" in ROLES[cfg["role"]]:
+        system("stop", unit("observe"))
+        if cfg["role"] == "host":
+            system("stop", unit("api"))
     for path, job in [(RECOVERY, "recovery"), (SHARED, "mount")]:
         detach(path, cfg)
         system("stop", unit(job))
@@ -360,7 +408,7 @@ def init():
         "metadata": secrets.token_hex(32),
         "dav": secrets.token_hex(32),
     }
-    require(not any(ready(n) for n in (27341, 27342)), "NestspanFS ports in use")
+    require(not any(ready(n) for n in (27341, 27342, 27346)), "NestspanFS ports in use")
     path = blocks(cfg)
     path.parent.mkdir()
     path.mkdir()
@@ -460,7 +508,7 @@ def join():
         "Invalid invite",
     )
     require(
-        not any(ready(n) for n in (27341, 27342, 27344, 27345)),
+        not any(ready(n) for n in (27341, 27342, 27344, 27345, 27346)),
         "NestspanFS ports in use",
     )
     wait_for(lambda: blocks(cfg).is_dir(), "shared block directory")
@@ -620,12 +668,26 @@ def main():
         "close-recovery",
     ):
         subs.add_parser(name)
+    for action in ACTIONS:
+        subs.add_parser(action)
+    if len(sys.argv) > 1 and sys.argv[1] in ACTIONS:
+        require(
+            (API / "client.py").is_file(),
+            "Run update-api.sh on the host and peer first",
+        )
+        client = runpy.run_path(str(API / "client.py"))
+        try:
+            return client["cli"](BASE, sys.argv[1:])
+        except (OSError, ValueError, KeyError) as e:
+            raise SystemExit(str(e)) from None
+    subs.add_parser("enable-api")
     subs.add_parser("service").add_argument("job")
     p = subs.add_parser("recover")
     p.add_argument("filename", nargs="?")
     p.add_argument("digest", nargs="?")
     p = subs.add_parser("watch")
     p.add_argument("folder", nargs="?", type=Path, default=SHARED)
+    p.add_argument("--poll", action="store_true", help="Use the local polling fallback")
     p.add_argument("--once", action="store_true")
     args = parser.parse_args()
     cmd = args.command
@@ -636,6 +698,17 @@ def main():
     if cmd == "join":
         return join()
     cfg = settings()
+    if cmd == "enable-api":
+        require(owned_mount(SHARED, cfg), "Mount NestspanFS first")
+        require((API / "server.mjs").is_file(), "Missing API files")
+        api_token(cfg)
+        if not (BASE / "api-enabled").is_file():
+            system("restart", unit("tunnel"))
+            atomic(BASE / "api-enabled", "1")
+        names = ["observe"] if cfg["role"] == "peer" else ["api", "observe"]
+        system("enable", *map(unit, names))
+        system("restart", *map(unit, names))
+        return
     if cmd == "service":
         return service(cfg, args.job)
     if cmd == "start":
@@ -653,7 +726,20 @@ def main():
         return system("stop", unit("recovery"))
     if cmd == "watch":
         require(owned_mount(SHARED, cfg), "Start the live mount first")
-        return watch(args.folder, args.once)
+        if args.poll or not (API / "client.py").exists():
+            return watch(args.folder, args.once)
+        folder = args.folder.resolve()
+        require(
+            folder.is_dir() and folder.is_relative_to(SHARED.resolve()),
+            "Watch a directory under ~/shared",
+        )
+        args.action = "watch"
+        args.prefix = "/".join(folder.relative_to(SHARED.resolve()).parts)
+        client = runpy.run_path(str(API / "client.py"))
+        conn = client["Client"](BASE)
+        args.after = conn.get("usage")["cursor"]
+        print("Watching for changes", flush=True)
+        return client["follow"](conn, args)
     if cmd == "status":
         print("NestspanFS", "·", cfg["role"])
         for job in ROLES[cfg["role"]]:

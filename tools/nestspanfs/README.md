@@ -27,20 +27,40 @@ printf 'hello from the other machine\n' > ~/shared/message.txt
 ```
 
 On the peer, open a second terminal and run `cat ~/shared/message.txt`.
-You can also edit files from the peer. The watcher polls immediate children
-every 250 ms and waits for two equal observations before reporting changes.
-It can miss transient changes and pauses during long writes can produce more
-than one notification. Applications using native inotify may still miss
-remote events.
+You can also edit files from the peer. NestspanFS now pushes changes from
+both machines through an authenticated event stream. Ordinary Linux inotify
+watchers still see only local events. Use `nestspanfs watch --poll` for the
+original polling fallback.
+
+## History and recovery
+
+```sh
+nestspanfs history message.txt
+nestspanfs events --once
+nestspanfs usage
+```
+
+Use `nestspanfs restore message.txt VERSION` with a numeric ID from history.
+The host stores deduplicated content in a separate history database. Versioning
+applies to regular files up to 16 MiB, with a 256 MiB workspace payload quota.
+Every API save creates a version. Direct edits are captured on a best-effort basis.
+Use [the API guide](api/README.md) for the REST endpoints, one-way mirrors,
+device login, push subscriptions, quota management and optional Cloudflare deployment.
+
+For an already paired NestspanFS installation, copy this directory to each
+machine and run `bash update-api.sh` on the host and then each peer. It
+briefly reconnects the private tunnel on first activation, installs the local
+API dependency and enables the new services. It leaves the mount in place.
+The API starts indexing existing files in the shared directory.
 
 ## Install on fresh machines
 
 Use two SSH aliases for **your own** Debian 13 amd64 boxes in the same trusted
 workspace. Choose the more available machine as host. Both need Python 3,
-curl, a running systemd user manager with lingering, FUSE support and a writable
+Node 22.13+ with built-in SQLite, npm, curl, a running systemd user manager with lingering, FUSE support and a writable
 `/insta_volume`. The installer uses Debian's package indexes. It installs fuse3
 with passwordless sudo if missing and extracts other tools under the user's
-home. Reserve loopback ports 27341–27345. Start with no `~/shared` directory.
+home. Reserve loopback ports 27341–27346. Start with no `~/shared` directory.
 
 From this folder on an operator machine with Bash, SSH and tar, run
 
@@ -67,6 +87,7 @@ where they are. The original `meshfs@*` user units and private state path
 remain on these machines. For their logs use `journalctl --user -u meshfs@mount`.
 New deployments use the NestspanFS namespace throughout.
 
+After upgrading both clients, run `bash update-api.sh` as described above.
 The upgrade backs up the old command outside PATH and only replaces a
 recognized prototype. It does not import data from the unrelated MeshFS project.
 
@@ -122,10 +143,14 @@ This loads a local SQLite copy with a read-only JuiceFS mount over the stored
 blocks. It never restores over the live database. Checkpoints are manual.
 Discard obsolete dumps judiciously. An old receipt is useless without its blocks.
 
+The linked timing videos and observations predate the history service. They
+do not measure the cost of capturing versions.
+
 ## Tests and repeatable timing
 
 ```sh
 python3 -B -m unittest -v
+(cd api && npm ci --ignore-scripts && node --test test.mjs)
 python3 results.py
 ./compare.sh box-a box-b new-run
 ```
