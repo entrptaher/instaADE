@@ -44,6 +44,7 @@ use crate::ssh::{self, Kind, SshTokenStore};
 use crate::ssh_config;
 use crate::t3proxy;
 use crate::updater::UpdateView;
+use crate::usage;
 
 const DEFAULT_API: &str = "https://api.instabox.sh";
 /// A sandbox with an InstaADE SSH host (Orca, Paseo, Herdr Desktop, Rex) gets a new background
@@ -3270,6 +3271,34 @@ impl Core {
             }
         });
         self.settle(r)
+    }
+
+    /// What workspace `org_id` used this month (`usage::view`). The Usage screen shows a failure
+    /// itself, so this leaves `state.error` alone. Without the list of sandboxes, which older
+    /// servers do not have, the rest still comes.
+    pub async fn usage(&self, org_id: &str) -> Res<usage::UsageView> {
+        let r = async {
+            let (client, account, known) =
+                self.signed_in_with(|i| i.data.orgs.iter().any(|o| o.id == org_id))?;
+            if !known {
+                return Err(ErrorView::other("Unknown organization"));
+            }
+            let (all, each) = tokio::join!(
+                client.usage(Some(org_id)),
+                client.usage_by_machine(org_id, usage::LISTED)
+            );
+            let all = all.map_err(ErrorView::from)?;
+            // Another person's numbers are not for the one signed in now.
+            if self.account() != account {
+                return Err(account_changed());
+            }
+            Ok(usage::view(org_id, &all, each.ok().as_ref()))
+        }
+        .await;
+        if r.is_err() {
+            self.update(Inner::session_flags);
+        }
+        r
     }
 
     // ---- sandbox actions ----
@@ -13440,6 +13469,59 @@ mod tests {
                 .collect();
             i.rebuild();
         });
+    }
+
+    #[tokio::test]
+    async fn the_usage_is_of_the_workspace_asked_for_and_a_failure_stays_on_its_screen() {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let get = |p: &str, org: &str| {
+            Mock::given(method("GET"))
+                .and(path(p))
+                .and(query_param("org", org))
+        };
+        get("/v1/usage", "org-team")
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "machines": 2, "snapshots": 1, "limits": {"maxMachines": 10},
+                "cost": {"periodStart": "2026-12-01T00:00:00Z", "costUSD": 3.5, "runtimeUSD": 3.5}
+            })))
+            .mount(&server)
+            .await;
+        // An older server has no list of sandboxes.
+        get("/v1/usage/machines", "org-team")
+            .respond_with(ResponseTemplate::new(404).set_body_json(
+                serde_json::json!({"error": {"code": "not_found", "message": "m", "retryable": false}}),
+            ))
+            .mount(&server)
+            .await;
+        get("/v1/usage", "org-me")
+            .respond_with(ResponseTemplate::new(403).set_body_json(
+                serde_json::json!({"error": {"code": "permission_denied", "message": "Not yours", "retryable": false}}),
+            ))
+            .mount(&server)
+            .await;
+        let base = Url::parse(&format!("{}/", server.uri())).unwrap();
+        let core = core_on(base.clone(), Arc::new(MemoryConnectedStore::default()));
+        assert!(core.usage("org-team").await.is_err(), "nobody is signed in");
+        sign_in_as(&core, &base, 7);
+        two_workspaces(&core);
+        let u = core.usage("org-team").await.unwrap();
+        assert_eq!(u.org_id, "org-team");
+        assert_eq!(u.cost.unwrap().total, 3.5);
+        assert_eq!((u.sandboxes.used, u.sandboxes.max), (2.0, Some(10.0)));
+        assert_eq!(u.by_sandbox, None);
+        let e = core.usage("org-me").await.unwrap_err();
+        assert!(e.message.contains("Not yours"), "{e:?}");
+        assert_eq!(core.state().error, None);
+        // A workspace that is not the user's is never asked for.
+        assert!(core.usage("org-other").await.is_err());
+        let asked = server.received_requests().await.unwrap();
+        assert!(
+            !asked
+                .iter()
+                .any(|r| r.url.query().unwrap_or("").contains("org-other"))
+        );
     }
 
     #[tokio::test]

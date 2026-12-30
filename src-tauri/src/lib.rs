@@ -29,6 +29,7 @@ pub mod ssh_config;
 pub mod t3proxy;
 pub mod tray;
 pub mod updater;
+pub mod usage;
 
 use std::sync::{Arc, OnceLock};
 
@@ -395,6 +396,7 @@ pub fn run() {
             commands::cancel_add_account,
             commands::read_sign_ins,
             commands::switch_org,
+            commands::get_usage,
             commands::create_sandbox,
             commands::connect_sandbox,
             commands::dismiss_progress,

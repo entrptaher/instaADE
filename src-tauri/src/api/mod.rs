@@ -297,6 +297,15 @@ impl Client {
         self.call(req).await
     }
 
+    /// What each sandbox of `org` used this month, deleted ones too: the `limit` with the most
+    /// compute.
+    pub async fn usage_by_machine(&self, org: &str, limit: usize) -> Result<MachineUsageList> {
+        let mut req = Req::new(Method::GET, &["v1", "usage", "machines"]);
+        req.query.push(("org", org.to_string()));
+        req.query.push(("limit", limit.to_string()));
+        self.call(req).await
+    }
+
     pub async fn templates(&self) -> Result<Vec<Template>> {
         #[derive(serde::Deserialize)]
         struct R {

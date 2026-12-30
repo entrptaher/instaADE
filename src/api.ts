@@ -1,6 +1,6 @@
 import { invoke as nativeInvoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { AdeId, AppState, CliSelection, CliStatus, ErrorView, GitHubRepo } from "./types";
+import type { AdeId, AppState, CliSelection, CliStatus, ErrorView, GitHubRepo, UsageView } from "./types";
 
 /** `bun run dev` in a browser: sample data from preview.ts, never the native app. */
 export const isBrowserPreview = import.meta.env.DEV && !isTauri();
@@ -40,6 +40,8 @@ export const cancelAddAccount = () => invoke<void>("cancel_add_account");
 /** Asks the keychain again for the sign-ins it did not give. */
 export const readSignIns = () => invoke<void>("read_sign_ins");
 export const switchOrg = (account: string, orgId: string) => invoke<void>("switch_org", { account, orgId });
+/** What the workspace used this month. It reads two pages of the API, and wakes nothing. */
+export const getUsage = (account: string, orgId: string) => invoke<UsageView>("get_usage", { account, orgId });
 export const createSandbox = (account: string, a: {
   name: string;
   snapshotId?: string;

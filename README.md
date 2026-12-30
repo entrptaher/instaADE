@@ -57,6 +57,7 @@ You need macOS, Windows (x64), or Linux (x64 or arm64), an [instabox](https://in
 - Sandboxes sleep when idle, also with cmux, Orca, Paseo or Rex open, and stay awake while an agent works
 - Use several instabox accounts at once and switch between them
 - Pause, resume, resize and set auto sleep
+- See what the selected workspace used this month: its cost, its limits and the cost of each sandbox
 - Copy the SSH command or open it in a terminal
 - Sign in to Claude Code or Codex on the sandbox
 - Sign in to GitHub on the sandbox, so git can clone and push your private repos

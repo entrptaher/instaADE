@@ -1790,6 +1790,21 @@ ul.group {
 .account-mark .badge { top: -1px; right: -1px; }
 /* Beside the workspace picker, only the name of the workspace gives way. */
 .account-picker:has(+ .workspace-picker) { flex-shrink: 0; margin-right: 0; }
+/* Usage of the selected workspace */
+.usage-workspace { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; }
+.usage-view dl { margin: 0; }
+.usage-view dd { margin: 0; }
+.usage-view .group-row { min-height: 34px; }
+.usage-view .section > .btn { align-self: flex-start; }
+.usage-total { display: flex; flex-direction: column; gap: 10px; padding: 12px 10px; }
+.usage-total + dl:not(:empty) { border-top: 1px solid var(--divider); }
+.usage-total-line { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.usage-amount { font-size: 22px; font-weight: 600; line-height: 28px; font-variant-numeric: tabular-nums; }
+.usage-bar { height: 6px; overflow: hidden; border-radius: 3px; background: var(--hover); }
+.usage-bar > span { display: block; height: 100%; min-width: 2px; border-radius: 3px; background: var(--text); }
+.usage-bar.over > span { background: var(--amber); }
+.usage-value { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.usage-view .group-row.usage-sandbox { min-height: 48px; }
 .settings-ade-label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .settings-ade-label .ade-logo { flex-shrink: 0; }
 

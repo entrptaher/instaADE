@@ -26,6 +26,7 @@ use crate::login;
 use crate::old_app;
 use crate::repos::RepoView;
 use crate::updater::Updater;
+use crate::usage::UsageView;
 
 type Shared<'a> = State<'a, Arc<Accounts>>;
 type Res<T> = Result<T, ErrorView>;
@@ -90,6 +91,12 @@ pub async fn read_sign_ins(accounts: Shared<'_>) -> Res<()> {
 #[tauri::command]
 pub fn switch_org(accounts: Shared<'_>, account: String, org_id: String) -> Res<()> {
     accounts.named(&account)?.switch_org(&org_id)
+}
+
+/// What the workspace used this month. The Usage screen shows a failure itself.
+#[tauri::command]
+pub async fn get_usage(accounts: Shared<'_>, account: String, org_id: String) -> Res<UsageView> {
+    accounts.named(&account)?.usage(&org_id).await
 }
 
 #[tauri::command]

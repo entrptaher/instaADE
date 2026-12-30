@@ -20,6 +20,12 @@ export const Gear = () => (
   </svg>
 );
 
+export const Gauge = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" strokeWidth="1.75" aria-hidden="true" {...stroke}>
+    <path d="M12 14l4-4M3.34 19a10 10 0 1 1 17.32 0" />
+  </svg>
+);
+
 export const Back = () => (
   <svg width="16" height="16" viewBox="0 0 24 24" strokeWidth="2" aria-hidden="true" {...stroke}>
     <path d="M15 18l-6-6 6-6" />
