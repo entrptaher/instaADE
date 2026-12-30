@@ -2,6 +2,11 @@
 
 [Working demo](demo-narrated.mp4) · [Recorded benchmark](bench-narrated.mp4) · [CLI guide](../README.md)
 
+These are the original benchmark artifacts for **NestspanFS**, recorded
+under its former name MeshFS. The commands, narration and raw labels are
+preserved as recorded. The `mesh` workload measures this prototype.
+It does not measure [meshfs/meshfs](https://github.com/meshfs/meshfs).
+
 The narrated videos use English voiceover generated with OpenAI Sound, timed to the on-screen highlights.
 For silent playback with the same highlights, use the [guided demo](demo-guided.mp4) and [guided benchmark](bench-guided.mp4).
 The original recordings are available with optional subtitle files.
@@ -22,22 +27,22 @@ Median time in milliseconds from starting a 4 KiB write until the other machine
 confirmed an exact match. The video shows the first run. Each run includes
 eight trials from each writer per path. The combined row pools all samples.
 
-| Run | Saves per path | Raw volume | MeshFS | Ratio of medians |
+| Run | Saves per path | Raw volume | NestspanFS | Ratio of medians |
 |---|---:|---:|---:|---:|
 | [1 · recorded](timings.json) | 16 | 1032.28 | 62.75 | 16.45× |
 | [2](repeat2.json) | 16 | 1031.87 | 83.47 | 12.36× |
 | [3](repeat3.json) | 16 | 1029.97 | 81.22 | 12.68× |
 | Combined | 48 | 1030.47 | 78.70 | 13.09× |
 
-All 96 saves eventually matched. MeshFS returned the expected contents on
+All 96 saves eventually matched. NestspanFS returned the expected contents on
 the first application read 48 times. The raw mount did so zero times.
-The slowest MeshFS save took 1420.49 ms, compared with 1683.83 ms on the
-raw mount. Two MeshFS saves exceeded one second. A slow first read may
+The slowest NestspanFS save took 1420.49 ms, compared with 1683.83 ms on the
+raw mount. Two NestspanFS saves exceeded one second. A slow first read may
 include retries inside JuiceFS.
 
 Run `python3 results.py` from the parent directory to recompute the table.
 The writer alternated between creating a file and overwriting it. The raw
-path was tested first for creates, MeshFS first for overwrites. The reader
+path was tested first for creates, NestspanFS first for overwrites. The reader
 retried 40 ms after a failed check. Each trace entry contains start and end
 milliseconds since the first read attempt, then the status. The signal and
 acknowledgment passed through Valkey. Its persistence cost is included in

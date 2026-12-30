@@ -1,4 +1,4 @@
-# MeshFS
+# NestspanFS
 
 A shared Linux directory for two trusted InstaBox sandboxes. Save a file in
 `~/shared` on either machine and read it under the same name on the other.
@@ -7,13 +7,17 @@ experiment. It does not modify the InstaADE desktop app or any agent's home.
 
 [Watch the two-box demo](evidence/demo-narrated.mp4) · [Watch a benchmark](evidence/bench-narrated.mp4) · [Measurements](evidence/README.md)
 
+The recordings use the original working name, MeshFS. Use `nestspanfs` for
+the commands shown there. [meshfs/meshfs](https://github.com/meshfs/meshfs)
+is a separate project.
+
 ## Try it
 
 With both machines online, run on the peer
 
 ```sh
-meshfs status
-meshfs watch ~/shared
+nestspanfs status
+nestspanfs watch ~/shared
 ```
 
 On the host, write a file
@@ -47,11 +51,24 @@ From this folder on an operator machine with Bash, SSH and tar, run
 It installs checksum-pinned JuiceFS and Tailcat releases and Debian's rclone and
 Valkey. It initializes a dedicated block directory and pipes the private invite
 directly to the peer over SSH. Do not log or publish the invite. The client is
-installed as `~/.local/bin/meshfs`. The script is for first installation only.
+installed as `~/.local/bin/nestspanfs`. The script is for first installation only.
 The recorded deployment ran the constituent steps individually. For another
 peer, install the files with `bash install.sh` on the new machine and use
 the pairing pipeline in [deploy.sh](deploy.sh). Inviting a new peer restarts
 the tunnel and can briefly interrupt existing clients.
+
+## Upgrade the original prototype
+
+For the two machines already paired by this project, copy this folder to
+each machine and run `bash upgrade.sh` there. Do not initialize a second
+volume. This updates the user command and systemd launcher in place.
+It leaves the live mount, block directory, database, keys and checkpoints
+where they are. The original `meshfs@*` user units and private state path
+remain on these machines. For their logs use `journalctl --user -u meshfs@mount`.
+New deployments use the NestspanFS namespace throughout.
+
+The upgrade backs up the old command outside PATH and only replaces a
+recognized prototype. It does not import data from the unrelated MeshFS project.
 
 ## Storage and failure behavior
 
@@ -82,24 +99,24 @@ the tunnel and can briefly interrupt existing clients.
 
 ## Operations
 
-`meshfs status` lists local systemd units, mount status and the last peer route.
-`meshfs stop` unmounts and disables the user services without removing files.
-Close working directories and stop peers before the host. Use `meshfs start`
+`nestspanfs status` lists local systemd units, mount status and the last peer route.
+`nestspanfs stop` unmounts and disables the user services without removing files.
+Close working directories and stop peers before the host. Use `nestspanfs start`
 on the host first, then the peers. Services restart automatically after setup.
-Check `journalctl --user -u meshfs@mount` locally if startup stalls. Keep logs
+Check `journalctl --user -u nestspanfs@mount` locally if startup stalls. Keep logs
 private. While unmounted, avoid writing into the mountpoint. A nonempty
 directory blocks the next mount.
 
 ### Recovery drill
 
 1. Stop writers, wait for outstanding volume changes to drain on both boxes
-   and run `meshfs checkpoint` on a live mount. Save the printed name and
+   and run `nestspanfs checkpoint` on a live mount. Save the printed name and
    digest in a trusted location. The command records the receipt locally.
 2. On a paired peer with access to the underlying volume, run
-   `meshfs recover CHECKPOINT_NAME DIGEST`. On the machine that made or
-   successfully opened it, `meshfs recover` reuses the last local receipt.
+   `nestspanfs recover CHECKPOINT_NAME DIGEST`. On the machine that made or
+   successfully opened it, `nestspanfs recover` reuses the last local receipt.
    Check the files under `~/shared-recovery` against known good values.
-3. Leave the recovery directory and run `meshfs close-recovery`.
+3. Leave the recovery directory and run `nestspanfs close-recovery`.
 
 This loads a local SQLite copy with a read-only JuiceFS mount over the stored
 blocks. It never restores over the live database. Checkpoints are manual.

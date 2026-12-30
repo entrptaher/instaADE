@@ -12,7 +12,9 @@ import time
 from pathlib import Path
 
 HOME = Path.home()
-STATE = HOME / ".local/share/meshfs"
+STATE = HOME / ".local/share/nestspanfs"
+if (STATE / "use-v1-layout").is_file():
+    STATE = STATE.with_name("meshfs")
 MOUNT = HOME / "shared"
 VOLUME = Path("/insta_volume")
 clock = time.monotonic_ns
@@ -120,8 +122,8 @@ def main():
     side = "a" if config["role"] == "host" else "b"
     channel = Signal(config["metadata"], args.tag, side)
     roots = {
-        "raw": VOLUME / (".meshfs-bench-" + args.tag),
-        "mesh": MOUNT / (".meshfs-bench-" + args.tag),
+        "raw": VOLUME / (".nestspanfs-bench-" + args.tag),
+        "mesh": MOUNT / (".nestspanfs-bench-" + args.tag),
     }
     print("4 KiB files  |  timed to remote byte check", flush=True)
     with args.output.open("x") as stream:
@@ -158,12 +160,15 @@ def main():
                         print(json.dumps(row), file=stream, flush=True)
                         values[mode].append(row["total_ms"])
                         print(
-                            f"{mode:5}  {row['total_ms']:8.2f} ms  |  bytes OK",
+                            f"{'NestspanFS' if mode == 'mesh' else 'raw':10}  {row['total_ms']:8.2f} ms  |  bytes OK",
                             flush=True,
                         )
         channel.barrier("done")
         for mode, times in values.items():
-            print(f"{mode:5} median {statistics.median(times):8.2f} ms", flush=True)
+            print(
+                f"{'NestspanFS' if mode == 'mesh' else 'raw':10} median {statistics.median(times):8.2f} ms",
+                flush=True,
+            )
         if side == "a":
             for root in roots.values():
                 for entry in root.iterdir():

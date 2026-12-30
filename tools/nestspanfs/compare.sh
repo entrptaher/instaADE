@@ -11,7 +11,7 @@ run=$(python3 -c 'import secrets; print("trial-"+secrets.token_hex(6))')
 options=(-T -o BatchMode=yes -o ConnectTimeout=20)
 if [[ -n "${SSH_CONFIG:-}" ]]; then options+=(-F "$SSH_CONFIG"); fi
 trial() {
-    ssh "${options[@]}" "$1" "cd ~/.local/share/meshfs/src && python3 bench.py $run --output $run.jsonl >&2 && cat $run.jsonl" > "$3/$2.jsonl"
+    ssh "${options[@]}" "$1" "cd ~/.local/share/nestspanfs/src && python3 bench.py $run --output $run.jsonl >&2 && cat $run.jsonl" > "$3/$2.jsonl"
 }
 trial "$1" a "$3" & a=$!
 trial "$2" b "$3" & b=$!

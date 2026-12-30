@@ -6,11 +6,15 @@ test "$(uname -sm)" = 'Linux x86_64'
 test -c /dev/fuse
 mountpoint -q /insta_volume
 systemctl --user show-environment >/dev/null
-base="$HOME/.local/share/meshfs"
+base="$HOME/.local/share/nestspanfs"
+if [[ -e "$base/use-v1-layout" || -e "$HOME/.local/share/meshfs/config.json" ]]; then
+    echo "Existing v1 installation. Use upgrade.sh to update its CLI." >&2
+    exit 1
+fi
 mkdir -p "$HOME/.local/bin" "$base/bin"
-dest="$HOME/.local/bin/meshfs"
-if [[ -e "$dest" ]] && ! grep -q '^# MeshFS client' "$dest"; then
-    echo "Another meshfs executable exists. Leaving it in place." >&2
+dest="$HOME/.local/bin/nestspanfs"
+if [[ -e "$dest" ]] && ! grep -q '^# NestspanFS client' "$dest"; then
+    echo "Another nestspanfs executable exists. Leaving it in place." >&2
     exit 1
 fi
 if ! command -v fusermount3 >/dev/null; then
@@ -39,6 +43,6 @@ export LD_LIBRARY_PATH="$base/packages/usr/lib/x86_64-linux-gnu"
 "$base/packages/usr/bin/valkey-server" --version
 "$base/packages/usr/bin/rclone" version
 "$base/bin/juicefs" version
-install -m 700 "$source_dir/meshfs" "$dest.new"
+install -m 700 "$source_dir/nestspanfs" "$dest.new"
 mv "$dest.new" "$dest"
-echo 'Installed meshfs. Run meshfs --help for pairing.'
+echo 'Installed nestspanfs. Run nestspanfs --help for pairing.'

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# MeshFS client for Debian Linux. One trusted workspace, one metadata authority.
+# NestspanFS client for Debian Linux. One trusted workspace, one metadata authority.
 import argparse
 import asyncio
 import hashlib
@@ -16,7 +16,11 @@ import time
 from pathlib import Path
 
 HOME = Path.home()
-BASE = HOME / ".local/share/meshfs"
+BASE = HOME / ".local/share/nestspanfs"
+# Upgrades retain the working directory of the original systemd units.
+# No moving an active database or looking for other vendors' configuration.
+if (BASE / "use-v1-layout").is_file():
+    BASE = BASE.with_name("meshfs")
 BIN = BASE / "bin"
 PKG = BASE / "packages/usr"
 VOLUME = Path("/insta_volume")
@@ -30,7 +34,7 @@ ROLES = {
     "host": ["metadata", "gateway", "tunnel", "mount"],
     "peer": ["tunnel", "standby", "route", "mount"],
 }
-NAME = re.compile(r"meshfs-[a-f0-9]{16}")
+NAME = re.compile(r"(?:nestspanfs|meshfs)-[a-f0-9]{16}")
 KEY = re.compile(r"nodekey:[0-9a-f]{64}")
 
 
@@ -48,7 +52,7 @@ def atomic(path, data):
 
 
 def unit(name):
-    return f"meshfs@{name}.service"
+    return f"{BASE.name}@{name}.service"
 
 
 def system(*args):
@@ -59,18 +63,18 @@ def install_units():
     units = HOME / ".config/systemd/user"
     units.mkdir(parents=True, exist_ok=True)
     atomic(
-        units / "meshfs@.service",
-        """[Unit]
-Description=MeshFS %i
+        units / unit(""),
+        f"""[Unit]
+Description=NestspanFS %i
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=%h/.local/bin/meshfs service %i
+ExecStart=%h/.local/bin/nestspanfs service %i
 Restart=always
 RestartSec=3
 TimeoutStopSec=30
 UMask=0077
-WorkingDirectory=%h/.local/share/meshfs
+WorkingDirectory=%h/.local/share/{BASE.name}
 
 [Install]
 WantedBy=default.target
@@ -96,13 +100,13 @@ def wait_for(predicate, label, timeout=60):
     while not predicate():
         require(
             time.monotonic() < limit,
-            f"Timed out waiting for {label}. Check meshfs status.",
+            f"Timed out waiting for {label}. Check nestspanfs status.",
         )
         time.sleep(0.25)
 
 
 def settings():
-    require(CONFIG.exists(), "Run meshfs init or meshfs join first.")
+    require(CONFIG.exists(), "Run nestspanfs init or nestspanfs join first.")
     cfg = json.loads(CONFIG.read_text())
     require(NAME.fullmatch(cfg["name"]), "Invalid volume name")
     require(
@@ -242,6 +246,12 @@ class Router:
             await server.serve_forever()
 
 
+def storage_user(cfg):
+    # JuiceFS remembers the original WebDAV username in its metadata.
+    # A newly installed peer can still join a pre-rename filesystem.
+    return cfg["name"].split("-", 1)[0]
+
+
 def service(cfg, job):
     require(job in ROLES[cfg["role"]] or job == "recovery", "Wrong role")
     os.environ["GOMAXPROCS"] = "2"
@@ -251,7 +261,7 @@ def service(cfg, job):
     if job in ("gateway", "standby"):
         require_volume(cfg)
         port = 27342 if job == "gateway" else 27345
-        os.environ.update(RCLONE_USER="meshfs", RCLONE_PASS=cfg["dav"])
+        os.environ.update(RCLONE_USER=storage_user(cfg), RCLONE_PASS=cfg["dav"])
         run(
             PKG / "bin/rclone",
             "serve",
@@ -345,12 +355,12 @@ def init():
     cfg = {
         "role": "host",
         "machine": machine(),
-        "name": "meshfs-" + secrets.token_hex(8),
+        "name": "nestspanfs-" + secrets.token_hex(8),
         "peers": [],
         "metadata": secrets.token_hex(32),
         "dav": secrets.token_hex(32),
     }
-    require(not any(ready(n) for n in (27341, 27342)), "MeshFS ports in use")
+    require(not any(ready(n) for n in (27341, 27342)), "NestspanFS ports in use")
     path = blocks(cfg)
     path.parent.mkdir()
     path.mkdir()
@@ -396,7 +406,7 @@ maxmemory-policy noeviction
         ],
         check=True,
         stdout=sp.DEVNULL,
-        env=dict(secret_env(cfg), ACCESS_KEY="meshfs", SECRET_KEY=cfg["dav"]),
+        env=dict(secret_env(cfg), ACCESS_KEY=storage_user(cfg), SECRET_KEY=cfg["dav"]),
     )
     start(cfg)
 
@@ -450,7 +460,8 @@ def join():
         "Invalid invite",
     )
     require(
-        not any(ready(n) for n in (27341, 27342, 27344, 27345)), "MeshFS ports in use"
+        not any(ready(n) for n in (27341, 27342, 27344, 27345)),
+        "NestspanFS ports in use",
     )
     wait_for(lambda: blocks(cfg).is_dir(), "shared block directory")
     prepare(SHARED)
@@ -594,7 +605,7 @@ def watch(folder, once):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(
-        description="MeshFS · one shared directory for trusted Linux sandboxes"
+        description="NestspanFS · one shared directory for trusted Linux sandboxes"
     )
     subs = parser.add_subparsers(dest="command", required=True)
     for name in (
@@ -644,7 +655,7 @@ def main():
         require(owned_mount(SHARED, cfg), "Start the live mount first")
         return watch(args.folder, args.once)
     if cmd == "status":
-        print("Role:", cfg["role"])
+        print("NestspanFS", "·", cfg["role"])
         for job in ROLES[cfg["role"]]:
             state = sp.run(
                 ["systemctl", "--user", "is-active", unit(job)],

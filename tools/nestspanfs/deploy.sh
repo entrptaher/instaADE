@@ -13,20 +13,22 @@ remote() {
 for box in "$1" "$2"; do
     remote "$box" 'set -eu; mountpoint -q /insta_volume; test -c /dev/fuse
         test ! -e "$HOME/.local/share/meshfs/config.json" || {
-            echo "Already configured. Use meshfs status or start." >&2; exit 1; }
+            echo "Legacy installation found. Use upgrade.sh instead." >&2; exit 1; }
+        test ! -e "$HOME/.local/share/nestspanfs/config.json" || {
+            echo "Already configured. Use nestspanfs status or start." >&2; exit 1; }
         test ! -e "$HOME/shared" || {
             echo "Move the existing shared directory before deploying." >&2; exit 1; }'
 done
 for box in "$1" "$2"; do
-    COPYFILE_DISABLE=1 tar -cf - meshfs install.sh bench.py | remote "$box" '
+    COPYFILE_DISABLE=1 tar -cf - nestspanfs install.sh bench.py | remote "$box" '
         set -eu; umask 077
-        mkdir -p "$HOME/.local/share/meshfs/src"
-        cd "$HOME/.local/share/meshfs/src"
+        mkdir -p "$HOME/.local/share/nestspanfs/src"
+        cd "$HOME/.local/share/nestspanfs/src"
         tar -xf -
         bash ./install.sh'
 done
-remote "$1" '~/.local/bin/meshfs init'
-remote "$2" '~/.local/bin/meshfs key' |
-    remote "$1" '~/.local/bin/meshfs invite' |
-    remote "$2" '~/.local/bin/meshfs join'
-echo "Check both hosts with ~/.local/bin/meshfs status"
+remote "$1" '~/.local/bin/nestspanfs init'
+remote "$2" '~/.local/bin/nestspanfs key' |
+    remote "$1" '~/.local/bin/nestspanfs invite' |
+    remote "$2" '~/.local/bin/nestspanfs join'
+echo "Check both hosts with ~/.local/bin/nestspanfs status"

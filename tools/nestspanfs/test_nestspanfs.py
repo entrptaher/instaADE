@@ -11,7 +11,7 @@ from results import archived, combined, summarize
 
 here = Path(__file__).parent
 spec = importlib.util.spec_from_loader(
-    "client", SourceFileLoader("client", str(here / "meshfs"))
+    "client", SourceFileLoader("client", str(here / "nestspanfs"))
 )
 app = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(app)

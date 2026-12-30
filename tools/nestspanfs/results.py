@@ -70,7 +70,7 @@ def combined(runs):
 def report(results):
     for name, result in results.items():
         print(
-            f"{name}: {result['saves']} saves, median {result['median']:.2f} ms, "
+            f"{'NestspanFS' if name == 'mesh' else 'raw'}: {result['saves']} saves, median {result['median']:.2f} ms, "
             f"max {result['maximum']:.2f} ms, first match {result['first_match']}"
         )
     print(
