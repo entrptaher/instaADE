@@ -206,6 +206,11 @@ pub async fn pair_again(accounts: Shared<'_>, id: String, ade: Option<Ade>) -> R
     accounts.of_sandbox(&id)?.pair_again(&id, ade).await
 }
 
+#[tauri::command]
+pub async fn copy_t3_pairing_link(core: Shared<'_>, id: String) -> Res<()> {
+    core.inner().clone().copy_t3_pairing_link(&id).await
+}
+
 /// Copies a new pairing URL of the sandbox's T3 proxy, for T3 Code's Add route (the T3 switch
 /// guide). It is cleared from the clipboard a minute later.
 #[tauri::command]
