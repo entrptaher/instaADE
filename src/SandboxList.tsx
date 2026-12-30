@@ -284,7 +284,7 @@ export default function SandboxList(props: Props) {
   const missing = mode !== "instabox" && localAde(state, mode)?.version == null;
   const organization = state.orgs.find((o) => o.id === state.orgId);
   const workspaceName = organization?.name ?? state.login ?? "Workspace";
-  const heading = !empty && (
+  const heading = !empty && !state.hubStopped && (
     <div className="list-head">
       <div className="list-heading">
         <h1 className="list-title">
@@ -305,14 +305,20 @@ export default function SandboxList(props: Props) {
           {heading}
         </div>
       )}
-      <div className={`scroll main-scroll${showHero ? "" : " main-scroll-compact"}`} data-empty={empty}>
+      <div className={`scroll main-scroll${showHero ? "" : " main-scroll-compact"}`} data-empty={empty || !!state.hubStopped}>
         {showHero && (
           <>
             {header}
             {heading}
           </>
         )}
-        {empty && props.loading ? (
+        {state.hubStopped ? (
+          <div className="loading-center">
+            <strong>Account hub stopped</strong>
+            <span className="small muted">Start it to refresh your live sandboxes.</span>
+            <button className="btn" onClick={onSettings}>Open settings</button>
+          </div>
+        ) : empty && props.loading ? (
           <WorkspaceLoading tasks={state.loadTasks} />
         ) : empty ? (
           state.login !== null && <FirstSandbox state={state} mode={mode} onNew={onNew} />

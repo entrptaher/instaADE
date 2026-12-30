@@ -359,7 +359,7 @@ test("a double click on Sign out ends one account, also when the next one takes 
   expect(calls("sign_out")).toEqual([{ account: BO.id }]);
 });
 
-test("a double click on Confirm sign out ends one account of two, though the other one's button does not ask", async () => {
+test("a double click on Confirm sign out ends one account of two, leaving the other one signed in", async () => {
   show({ ...bo, accounts: [ALEX, BO] });
   await userEvent.click(await screen.findByRole("button", { name: /^Settings/ }));
   const first = () => screen.getAllByRole("button", { name: /sign out/i })[0];
@@ -528,4 +528,17 @@ test("Dev shows live accounts but leaves login and CLI settings to Preview", asy
   expect(screen.queryByRole("button", { name: /Sign out|Add account|Add to PATH/ })).toBeNull();
   expect(screen.getByRole("button", { name: "Switch to bo" })).toBeTruthy();
   expect(calls("cli_status")).toHaveLength(0);
+});
+
+test("hub stop requires confirmation and can be cancelled", async () => {
+  answers.account_hub = () => true;
+  show({...alex,linkedDev:true});
+  await userEvent.click(await screen.findByRole("button",{name:/^Settings/}));
+  await userEvent.click(await screen.findByRole("button",{name:"Stop hub"}));
+  await userEvent.click(screen.getByRole("button",{name:"Cancel"}));
+  expect(calls("account_hub")).toEqual([{action:"status"}]);
+  await userEvent.click(screen.getByRole("button",{name:"Stop hub"}));
+  await userEvent.click(screen.getByRole("button",{name:"Confirm stop"}));
+  expect(calls("account_hub")).toContainEqual({action:"stop"});
+  expect(calls("sign_out")).toHaveLength(0);
 });

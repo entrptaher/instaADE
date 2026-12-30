@@ -101,7 +101,7 @@ export function AccountSwitcher({ state, run, name }: { state: Accounts; run: Ru
 /** Settings > Accounts: every account of this computer. All of them run at the same time. */
 export function AccountsSection({ state, run }: { state: Accounts; run: Run }) {
   const several = state.accounts.length > 1;
-  // With others in the list, the first click only asks. When an account goes, the next row moves
+  // The first click always asks. When an account goes, the next row moves
   // under the pointer, so the second click of a double click must not count.
   const [asked, setAsked] = useState<string | null>(null);
   // The button that signed an account out goes with its row: the keyboard goes on from here.
@@ -125,10 +125,10 @@ export function AccountsSection({ state, run }: { state: Accounts; run: Run }) {
           const shown = a.id === state.accountId;
           const status = statusOf(a, shown) ?? (several && shown ? "On screen now" : null);
           const out = a.status === "signedOut";
-          const sure = several && asked === a.id;
+          const sure = asked === a.id;
           const end = out ? (sure ? "Confirm remove" : "Remove") : sure ? "Confirm sign out" : "Sign out";
           return (
-            <li key={a.id} className="group-row account-profile">
+            <li key={a.id} className="group-row account-profile" data-confirming={sure}>
               <Avatar name={name} />
               <div className="account-identity">
                 <span className="account-name" title={name}>
@@ -137,7 +137,7 @@ export function AccountsSection({ state, run }: { state: Accounts; run: Run }) {
                 {status && <span className="small muted">{status}</span>}
               </div>
               <div className="row-buttons">
-                {!shown && (
+                {!shown && !sure && (
                   <button
                     className="btn"
                     aria-label={out ? `Sign in again as ${name}` : `Switch to ${name}`}
@@ -146,14 +146,15 @@ export function AccountsSection({ state, run }: { state: Accounts; run: Run }) {
                     {out ? "Sign in" : "Switch"}
                   </button>
                 )}
+                {sure && <button className="btn" onClick={() => setAsked(null)}>Cancel</button>}
                 {!state.linkedDev && <button
                   className="btn"
                   aria-label={several ? `${end} ${name}` : undefined}
                   onClick={(e) => {
                     if (e.detail > 1) return;
                     // Also after a sign-out that failed, the next click asks again.
-                    setAsked(several && !sure ? a.id : null);
-                    if (!several || sure) void run(() => signOut(a.id));
+                    setAsked(!sure ? a.id : null);
+                    if (sure) void run(() => signOut(a.id));
                   }}
                 >
                   {end}

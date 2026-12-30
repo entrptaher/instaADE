@@ -64,6 +64,12 @@ You need macOS, Windows (x64), or Linux (x64 or arm64), an [instabox](https://in
 - Run each [Amp](https://ampcode.com) thread on its own sandbox as an Amp orb, set up in one click on a paid plan. See [docs/amp-orbs.md](docs/amp-orbs.md).
 - Starts at login, and updates itself from **Update** in Settings
 
+## Workspace controls
+
+Use the footer gauge to compare monthly spend across accounts and inspect individual workspaces. Choose a Linux template or snapshot in **New sandbox**. **Settings → Account hub** manages local account connections.
+
+[Workspace guide](docs/workspace-guide.md) · [Interactive hub diagram](docs/account-hub.html)
+
 ## Use InstaADE in a terminal
 
 In **Settings → Command line**, click **Add to PATH**. The app installs the bundled `instaade` command in `~/.local/bin`. Open a new terminal. If PATH changed on macOS or Linux, **Copy command** lets you use the same terminal. Settings detects an existing command and offers **Update CLI** for an older copy it installed.
@@ -88,7 +94,7 @@ Use `--no-progress` to hide the progress indicator. Piped output keeps the plain
 
 - **Neither command** keeps your usual CLI login.
 - **instaade only** makes `instaade` follow the dropdown. Plain `instabox` keeps its own login.
-- **instaade and instabox** asks before adding a function to your zsh, Bash or fish startup file. Open a new terminal once. The function checks the setting on each call and passes straight through when disabled. Use `command instabox` to bypass it. A custom `XDG_CONFIG_HOME`, an API key or a custom server also bypasses the function.
+- **instaade and instabox** asks before adding a function to your zsh, Bash or fish startup file. Open a new terminal once. The function checks the setting on each call and passes straight through when disabled. Use `command instabox` to bypass it. A custom `XDG_CONFIG_HOME`, an API key or a custom server also bypasses the function. Plain `instabox ssh` always keeps its native login, including when the desktop is closed. Use `instaade --profile NAME ssh BOX` to choose another account.
 
 You can pin `instaade` with `instaade profile use work`, follow the app with `instaade profile use @desktop` or go back with `instaade profile use @default`. Explicit `--profile` takes precedence over `INSTAADE_PROFILE` and the saved choice. `instaade profile ls` shows profiles, including desktop accounts. Use `instaade profile login personal` for an independent CLI sign-in that also works with the app closed. A desktop link uses the running app for sandbox and workspace queries and sandbox actions. Use the native CLI login for account administration and key management.
 

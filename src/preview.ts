@@ -456,6 +456,7 @@ async function previewCreate(args: Record<string, unknown>) {
 }
 
 let cliInstalled = false;
+let hubRunning = true;
 let cliChoice = { follow: false, shell: false, profile: null };
 
 export async function invokePreview(command: string, args: Record<string, unknown> = {}): Promise<unknown> {
@@ -513,6 +514,10 @@ export async function invokePreview(command: string, args: Record<string, unknow
       throw { kind: "other", message: `Paradev needs git's name and email on ${name} for a session. ${fix}` };
     }
     case "ssh_command": return "ssh preview@example.invalid";
+    case "account_hub":
+      if (args.action !== "status") hubRunning = args.action !== "stop";
+      return hubRunning;
+    case "usage_accounts": return state.accounts.map((a) => [a, a.id === state.accountId ? state.orgs : parked.get(a.id)?.orgs ?? []]);
     case "get_usage": await new Promise((r) => setTimeout(r, 400)); return sampleUsage(String(args.orgId));
     case "sign_in": await previewSignIn(); break;
     case "sign_out": previewSignOut(String(args.account)); break;

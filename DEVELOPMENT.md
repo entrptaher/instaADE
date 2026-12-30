@@ -121,6 +121,8 @@ For everyday work, leave the signed-in **InstaADE Preview** running and use `bun
 
 Dev uses Preview's existing private CLI connection. It opens a separate, temporary loopback session per signed-in account and keeps the sessions in memory. Each session ends when Dev disconnects. Dev keeps its own settings and SSH state, leaves the real CLI socket to Preview, and skips automatic sandbox sync and SSH host renewal. Sign-ins, CLI installation, login items, MCP and Amp orb setup stay in Preview. **Sandbox actions in Dev are live.** For a UI with sample data only, use `bun run dev` in a browser.
 
+The [account hub](docs/workspace-guide.md) in `account_hub.rs` has two modes. In a desktop owner it supervises the private CLI listener. Existing relays keep their streams when the listener stops. In Dev it controls only the temporary links to Preview. Dev checks link health and the set of active user IDs every 15 seconds. Restart stages replacement clients keyed by user ID and rejects a changed account roster. This service is independent of `t3proxy::Hub` and does not own cloud machine lifetimes.
+
 Dev reads Preview's saved T3 pairing IDs for the matching user on each list refresh. It leaves Preview's records untouched. These IDs let Dev recognize a pairing on this Mac without enabling background sync. The pairing indicator reflects a saved pairing, not a live connectivity check.
 
 The local signing certificate alone cannot guarantee access to saved logins after a rebuild. macOS can also check the exact binary hash. Keep the authorized copy of Preview in place when iterating on Dev. If you need to rebuild Preview itself, keep a backup of the authorized app before replacing it.

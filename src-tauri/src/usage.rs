@@ -55,7 +55,7 @@ pub struct CostView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CountView {
-    pub used: f64,
+    pub used: Option<f64>,
     pub max: Option<f64>,
 }
 
@@ -105,13 +105,13 @@ fn sandbox(m: &MachineUsage) -> SandboxCost {
 pub fn view(org: &str, u: &Usage, list: Option<&MachineUsageList>) -> UsageView {
     let l = &u.limits;
     // A 0 is "no limit" only when the server lists it as one.
-    let count = |used: f64, max: Option<f64>, name: &str| CountView {
+    let count = |used: Option<f64>, max: Option<f64>, name: &str| CountView {
         used,
         max: max.filter(|_| !l.unlimited.iter().flatten().any(|n| n == name)),
     };
     let disk = u
         .allocated_disk_gib
-        .or(u.cost.as_ref().map(|c| c.allocated_disk_gib));
+        .or_else(|| u.cost.as_ref().and_then(|c| c.allocated_disk_gib));
     let by_sandbox = list.map(|l| {
         let mut rows: Vec<SandboxCost> = l.machines.iter().map(sandbox).collect();
         rows.sort_by(|a, b| {
@@ -125,16 +125,16 @@ pub fn view(org: &str, u: &Usage, list: Option<&MachineUsageList>) -> UsageView 
         org_id: org.to_string(),
         cost: u.cost.as_ref().map(cost),
         sandboxes: count(
-            u.machines as f64,
+            u.machines.map(|n| n as f64),
             l.max_machines.map(|n| n as f64),
             "maxMachines",
         ),
         snapshots: count(
-            u.snapshots as f64,
+            u.snapshots.map(|n| n as f64),
             l.max_snapshots.map(|n| n as f64),
             "maxSnapshots",
         ),
-        disk: count(disk.unwrap_or_default(), l.max_stored_gib, "maxStoredGiB"),
+        disk: count(disk, l.max_stored_gib, "maxStoredGiB"),
         more: list.map_or(0, |l| (l.total - l.machines.len() as i64).max(0)),
         by_sandbox,
     }
@@ -167,9 +167,9 @@ mod tests {
             c.total
         );
         // The live count wins over the hourly one.
-        assert_eq!((v.disk.used, v.disk.max), (120.0, Some(1024.0)));
-        assert_eq!((v.sandboxes.used, v.sandboxes.max), (3.0, None));
-        assert_eq!((v.snapshots.used, v.snapshots.max), (2.0, Some(50.0)));
+        assert_eq!((v.disk.used, v.disk.max), (Some(120.0), Some(1024.0)));
+        assert_eq!((v.sandboxes.used, v.sandboxes.max), (Some(3.0), None));
+        assert_eq!((v.snapshots.used, v.snapshots.max), (Some(2.0), Some(50.0)));
         assert_eq!((v.by_sandbox, v.more), (None, 0));
     }
 
@@ -185,6 +185,10 @@ mod tests {
     fn a_zero_that_is_not_listed_as_unlimited_is_a_limit() {
         let v = view("o1", &usage(json!({"limits": {"maxMachines": 0}})), None);
         assert_eq!(v.sandboxes.max, Some(0.0));
+        assert_eq!(
+            (v.disk.used, v.sandboxes.used, v.snapshots.used),
+            (None, None, None)
+        );
         // An older server says neither the cost nor the other limits.
         assert_eq!((v.cost, v.snapshots.max, v.disk.max), (None, None, None));
     }

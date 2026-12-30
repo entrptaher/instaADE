@@ -468,6 +468,30 @@ fn plain_passthrough_keeps_args_env_and_exit_code() {
 }
 
 #[test]
+fn following_both_commands_never_retargets_native_ssh() {
+    let r = Rig::new();
+    fs::create_dir_all(&r.config_home).unwrap();
+    fs::write(
+        r.config_home.join("selection.json"),
+        r#"{"follow":true,"shell":true}"#,
+    )
+    .unwrap();
+    let out = r
+        .cmd(&["--as-instabox", "ssh", "dev-1", "--", "hostname"], &[])
+        .env_remove("XDG_CONFIG_HOME")
+        .env("INSTAADE_PROFILE", "other")
+        .output()
+        .unwrap();
+    ok(&out);
+    let call = &r.entries()[0];
+    assert_eq!(
+        call["argv"],
+        serde_json::json!(["ssh", "dev-1", "--", "hostname"])
+    );
+    assert!(call["xdg"].is_null() || call["xdg"] == "");
+}
+
+#[test]
 fn profile_flag_maps_xdg_and_hides_api_key() {
     let r = Rig::new();
     for args in [

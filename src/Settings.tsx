@@ -1,3 +1,4 @@
+import AccountHub from "./AccountHub";
 import { AccountsSection } from "./Accounts";
 import { setStartAtLogin } from "./api";
 import { isConnected, orbsProvider } from "./AmpOrbs";
@@ -23,6 +24,7 @@ export default function Settings({ state, run, onOrbs }: { state: AppState; run:
     <div className="scroll settings-view">
       <div className="stack">
         <AccountsSection state={state} run={run} />
+        <AccountHub state={state} />
         {state.linkedDev ? (
           <span className="small muted">InstaADE Dev uses live sandboxes. Manage sign-ins and the CLI in InstaADE Preview.</span>
         ) : <CliSection />}

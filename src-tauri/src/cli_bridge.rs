@@ -4,7 +4,7 @@
 use crate::{
     accounts::Accounts,
     api::Client,
-    cli_shared::{self, Answer, Request},
+    cli_shared::{Answer, Request},
 };
 use anyhow::{Result, ensure};
 use axum::{
@@ -20,15 +20,16 @@ use tokio::{
     net::TcpListener,
 };
 
-pub fn start(accounts: Arc<Accounts>) {
-    tauri::async_runtime::spawn(async move {
-        if let Err(err) = listen(&cli_shared::config_dir(), accounts).await {
-            eprintln!("InstaADE command line unavailable: {err:#}");
-        }
-    });
+#[cfg(test)]
+pub(crate) async fn listen(dir: &Path, accounts: Arc<Accounts>) -> Result<()> {
+    listen_ready(dir, accounts, None).await
 }
 
-pub(crate) async fn listen(dir: &Path, accounts: Arc<Accounts>) -> Result<()> {
+pub(crate) async fn listen_ready(
+    dir: &Path,
+    accounts: Arc<Accounts>,
+    ready: Option<tokio::sync::oneshot::Sender<()>>,
+) -> Result<()> {
     use std::fs;
     ensure!(dir.is_absolute(), "Missing config folder");
     let mut builder = fs::DirBuilder::new();
@@ -67,6 +68,9 @@ pub(crate) async fn listen(dir: &Path, accounts: Arc<Accounts>) -> Result<()> {
         }
         let listener = tokio::net::UnixListener::bind(&path)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        if let Some(ready) = ready {
+            let _ = ready.send(());
+        }
         loop {
             let (stream, _) = listener.accept().await?;
             if stream.peer_cred().is_ok_and(|cred| cred.uid() == uid) {
@@ -78,13 +82,16 @@ pub(crate) async fn listen(dir: &Path, accounts: Arc<Accounts>) -> Result<()> {
     {
         use std::io::Write;
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let endpoint = cli_shared::Endpoint {
+        let endpoint = crate::cli_shared::Endpoint {
             port: listener.local_addr()?.port(),
             nonce: uuid::Uuid::new_v4().to_string(),
         };
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
         file.write_all(&serde_json::to_vec(&endpoint)?)?;
         file.persist(dir.join("desktop.json"))?;
+        if let Some(ready) = ready {
+            let _ = ready.send(());
+        }
         loop {
             let (stream, _) = listener.accept().await?;
             serve(stream, accounts.clone(), endpoint.nonce.clone());

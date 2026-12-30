@@ -144,7 +144,7 @@ function FollowChoice() {
       </select>
       {confirm ? (
         <>
-          <span className="small muted">Add an instabox function to your shell startup file? New terminals will use the desktop account. Run command instabox to bypass it.</span>
+          <span className="small muted">Add an instabox function to your shell startup file? New terminals follow the desktop account. Saved instabox ssh commands keep their original login. Run command instabox to bypass it.</span>
           <div className="row-buttons">
             <button className="btn sm" disabled={busy} onClick={() => setConfirm(false)}>Cancel</button>
             <button className="btn sm primary" disabled={busy} onClick={() => save("both")}>Enable both</button>

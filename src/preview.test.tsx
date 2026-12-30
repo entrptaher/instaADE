@@ -47,6 +47,7 @@ test("browser preview renders, navigates and updates sample data without native 
   await userEvent.click(await screen.findByText("dev-workspace"));
   expect(screen.getByRole("button", { name: "Open in T3 Code" })).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Copy pairing link" }));
+  await userEvent.click(screen.getByRole("button", {name: "Confirm copy"}));
   expect(await screen.findByRole("button", { name: "Copied!" })).toBeTruthy();
   await userEvent.click(screen.getByRole("button", { name: "Back to sandboxes" }));
   const open = vi.spyOn(window, "open").mockReturnValue(null);
@@ -180,7 +181,7 @@ test("preview: ?sandboxes= fills the list, and a fake create lists the new sandb
   vi.useFakeTimers();
   try {
     expect((await getState()).sandboxes).toHaveLength(12);
-    const made = createSandbox("main", { name: "dev-1", vcpus: 4, memMiB: 8192, ade: "orca" });
+    const made = createSandbox("main", { expectedOrg: "org-me", name: "dev-1", vcpus: 4, memMiB: 8192, ade: "orca" });
     expect((await getState()).progress).toEqual({ kind: "create", step: "creating", machineId: null, ade: "orca", error: null });
     await vi.advanceTimersByTimeAsync(1500);
     let state = await getState();
@@ -351,7 +352,7 @@ test("preview: what takes a while ends when its account signs out", async () => 
     await getState();
     await switchAccount("acme-work");
     const { id } = (await getState()).sandboxes[0];
-    const running = Promise.allSettled([createSandbox("acme-work", { name: "dev-1", vcpus: 4, memMiB: 8192 }), githubSignIn(id)]);
+    const running = Promise.allSettled([createSandbox("acme-work", { expectedOrg: "org-me", name: "dev-1", vcpus: 4, memMiB: 8192 }), githubSignIn(id)]);
     await vi.advanceTimersByTimeAsync(1000);
     await signOut("acme-work");
     const shown = await getState();
@@ -359,7 +360,7 @@ test("preview: what takes a while ends when its account signs out", async () => 
     expect((await running).map((r) => r.status)).toEqual(["rejected", "rejected"]);
     expect(await getState()).toEqual(shown);
     // So does the sign-out of the only account, whose id stays.
-    const last = Promise.allSettled([createSandbox("main", { name: "dev-2", vcpus: 4, memMiB: 8192 }), githubSignIn(shown.sandboxes[0].id)]);
+    const last = Promise.allSettled([createSandbox("main", { expectedOrg: "org-me", name: "dev-2", vcpus: 4, memMiB: 8192 }), githubSignIn(shown.sandboxes[0].id)]);
     await vi.advanceTimersByTimeAsync(2000);
     await signOut("main");
     const out = await getState();
@@ -373,7 +374,7 @@ test("preview: what takes a while ends when its account signs out", async () => 
     expect([again.login, again.progress]).toEqual(["preview", null]);
     expect(again.sandboxes).toEqual(shown.sandboxes);
     // Also when that sign-in comes before the command goes on.
-    const quick = Promise.allSettled([createSandbox("main", { name: "dev-3", vcpus: 4, memMiB: 8192 })]);
+    const quick = Promise.allSettled([createSandbox("main", { expectedOrg: "org-me", name: "dev-3", vcpus: 4, memMiB: 8192 })]);
     await signOut("main");
     await signIn("main", "github");
     await vi.advanceTimersByTimeAsync(20_000);
@@ -424,7 +425,7 @@ test("preview: what takes a while goes on once its account shows again, and what
   vi.useFakeTimers();
   try {
     const { id } = (await getState()).sandboxes[0];
-    const running = [createSandbox("main", { name: "dev-1", vcpus: 4, memMiB: 8192, ade: "orca" }), githubSignIn(id), setStartAtLogin(true)];
+    const running = [createSandbox("main", { expectedOrg: "org-me", name: "dev-1", vcpus: 4, memMiB: 8192, ade: "orca" }), githubSignIn(id), setStartAtLogin(true)];
     await switchAccount("acme-work");
     await vi.advanceTimersByTimeAsync(9000);
     const work = await getState();

@@ -19,6 +19,7 @@ use crate::sandbox::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     Standard,
+    Template(String),
     Snapshot(String),
 }
 
@@ -147,11 +148,12 @@ pub async fn create(
         name: req.name.clone(),
         template_id: match req.source {
             Source::Standard => Some("agent-browser".to_string()),
+            Source::Template(ref id) => Some(id.clone()),
             Source::Snapshot(_) => None,
         },
         snapshot_id: match &req.source {
             Source::Snapshot(id) => Some(id.clone()),
-            Source::Standard => None,
+            Source::Standard | Source::Template(_) => None,
         },
         vcpus: Some(req.spec.vcpus),
         mem_mib: Some(req.spec.mem_mib),
@@ -1546,6 +1548,33 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&create.body).unwrap();
         assert_eq!(body["snapshotId"], "snap1");
         assert!(body.get("templateId").is_none());
+    }
+
+    #[tokio::test]
+    async fn template_source_sends_template_id() {
+        let server = MockServer::start().await;
+        me(&server, "pro").await;
+        mock(
+            &server,
+            "POST",
+            "/v1/machines",
+            ResponseTemplate::new(202).set_body_json(op("queued", None)),
+        )
+        .await;
+        tail(&server, ok_setup(), serde_json::json!({})).await;
+        let mut r = req();
+        r.source = Source::Template("universal".into());
+        create_and_connect(&client(&server), Ade::T3, &r, "9.9.9", |_| {})
+            .await
+            .unwrap();
+        let reqs = server.received_requests().await.unwrap();
+        let create = reqs
+            .iter()
+            .find(|r| r.method.as_str() == "POST" && r.url.path() == "/v1/machines")
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&create.body).unwrap();
+        assert_eq!(body["templateId"], "universal");
+        assert!(body.get("snapshotId").is_none());
     }
 
     #[tokio::test]

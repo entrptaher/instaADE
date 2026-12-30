@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InstaADE · How the account hub works</title>
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#1b2229,#f1f4f6);--dim:light-dark(#505d68,#b5bdc5);--edge:light-dark(#d6dde2,#41474d);--accent:light-dark(#086954,#73e2c1);--pale:light-dark(#ecf7f2,#142e29);--paper:light-dark(#fff,#20242a)}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{margin:auto;max-width:720px}
+nav{display:flex;gap:18px;border-bottom:1px solid var(--edge)}
+button{cursor:pointer;font:inherit;color:var(--dim);background:none;border:0;padding:10px 0;font-weight:550}
+button[aria-pressed=true]{color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--accent)}
+figure{margin:22px 0 14px;display:grid;align-items:center;grid-template-columns:1fr minmax(20px,.44fr) 1.14fr minmax(20px,.44fr) 1fr}
+.node{display:flex;min-height:126px;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center}
+.node svg{height:36px;width:36px;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#middle{background:var(--pale);color:var(--accent);border:1px solid currentColor;border-radius:16px;padding:9px}
+small{font-size:12px;color:var(--dim)}
+.wire{height:2px;background:var(--accent);position:relative}
+.wire:after{content:"";position:absolute;width:7px;height:7px;border-top:2px solid var(--accent);border-right:2px solid var(--accent);right:1px;top:-3.5px;transform:rotate(45deg)}
+h2{font-size:19px;letter-spacing:-.025em;line-height:1.3;margin:0 0 5px}
+p{margin:0 0 15px;max-width:66ch;color:var(--dim)}
+aside{border-block:1px solid var(--edge);padding:12px 0;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+aside b{display:block;margin-bottom:4px}aside p{margin:0;font-size:13px}
+summary{cursor:pointer;font-weight:550;padding:12px 0}details p{font-size:13px}
+@media(max-width:460px){nav{gap:13px}button,.node{font-size:12px}.node small{font-size:11px}#middle{padding:4px}.node{min-height:115px}aside{gap:12px}}
+</style>
+<main>
+<nav aria-label="Explore a connection"><button aria-pressed="true">Dev preview</button><button aria-pressed="false">Terminal</button><button aria-pressed="false">T3 Code</button></nav>
+<figure aria-label="Connection path">
+<div class="node"><svg viewBox="0 0 40 40"><rect x="4" y="6" width="32" height="24" rx="4"/><path d="M14 35h12m-6-5v5M5 13h30m-25-3h1m4 0h1m-5 9 4 3-4 3m8 0h8"/></svg><b id="from">Dev</b><small id="via">Live controls</small></div>
+<div class="wire"></div>
+<div class="node" id="middle"><svg viewBox="0 0 40 40"><path d="m20 3 15 8v18l-15 8-15-8V11zm0 16 15-8m-15 8L5 11m15 8v18M13 7l15 8v8"/></svg><b id="hub">Account hub</b><small id="route">One link per user</small></div>
+<div class="wire"></div>
+<div class="node"><svg viewBox="0 0 40 40"><rect x="5" y="6" width="30" height="12" rx="3"/><rect x="5" y="22" width="30" height="12" rx="3"/><path d="M11 12h1m5 0h1m-7 16h1m5 0h1m8-16h4m-4 16h4"/></svg><b id="to">Preview</b><small id="where">Saved sign-ins</small></div>
+</figure>
+<section aria-live="polite"><h2 id="title">Keep Preview open while you develop</h2>
+<p id="info">Preview holds your approved sign-ins. Dev asks Preview for a temporary local connection for each account. Switching the visible user leaves your terminal and SSH settings alone.</p>
+<aside><div><b id="a">Stop hub</b><p id="stop">Disconnects Dev from Preview. Your sandboxes keep running and can still incur charges.</p></div><div><b id="b">Restart hub</b><p id="restart">Rebuilds the links by user ID. Reopen Dev if the list of signed-in users changed.</p></div></aside></section>
+<details><summary>Where to find these controls</summary>
+<p>Open the menu bar icon and choose Settings → Account hub. Use the gauge in the footer to compare workspace usage across accounts. Pause a sandbox from its own row to stop compute. Storage may still be billed.</p></details>
+</main>
+<script>
+const fields=['from','via','hub','route','to','where','title','info','a','stop','b','restart'];
+const content=[fields.map(id=>document.getElementById(id).textContent),
+['instaade','One command','Account hub','Private channel','Desktop','Chosen account','Choose once for each command','Use instaade --profile NAME to pin a desktop account. A running command keeps that account even when you switch the dropdown. Standalone profiles use their own login and work with the desktop closed.','Stop hub','Stops accepting new desktop CLI requests. Existing command streams stay open.','Restart hub','Rebinds the local listener. Plain instabox ssh keeps the native CLI login.'],
+['T3 Code','Paired client','T3 proxy','Local port','Sandbox','T3 server','The T3 connection has its own lifecycle','For compatible versions, the desktop proxy keeps the local address stable and can wake a sleeping sandbox when work resumes. A saved pairing is a record on this computer, not a live health check.','Account hub','Stopping account access does not stop the T3 proxy or suspend a machine.','Share carefully','Copying a pairing link can wake the machine, update its setup and publish a port. Only share it with a trusted device.']];
+const tabs=[...document.querySelectorAll('nav button')];
+tabs.forEach((el,i)=>el.onclick=()=>{tabs.forEach(t=>t.setAttribute('aria-pressed',t===el));fields.forEach((id,j)=>document.getElementById(id).textContent=content[i][j]);});
+</script>
+</html>

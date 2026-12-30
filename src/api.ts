@@ -1,6 +1,6 @@
 import { invoke as nativeInvoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { AdeId, AppState, CliSelection, CliStatus, ErrorView, GitHubRepo, UsageView } from "./types";
+import type { AccountView, AdeId, AppState, OrgView, CliSelection, CliStatus, ErrorView, GitHubRepo, UsageView } from "./types";
 
 /** `bun run dev` in a browser: sample data from preview.ts, never the native app. */
 export const isBrowserPreview = import.meta.env.DEV && !isTauri();
@@ -41,10 +41,14 @@ export const cancelAddAccount = () => invoke<void>("cancel_add_account");
 export const readSignIns = () => invoke<void>("read_sign_ins");
 export const switchOrg = (account: string, orgId: string) => invoke<void>("switch_org", { account, orgId });
 /** What the workspace used this month. It reads two pages of the API, and wakes nothing. */
-export const getUsage = (account: string, orgId: string) => invoke<UsageView>("get_usage", { account, orgId });
+export const accountHub = (action: "status" | "start" | "stop" | "restart") => invoke<boolean>("account_hub", { action });
+export const usageAccounts = () => invoke<[AccountView, OrgView[]][]>("usage_accounts");
+export const getUsage = (account: string, orgId: string, summary = false) => invoke<UsageView>("get_usage", { account, orgId, ...(summary ? {summary} : {}) });
 export const createSandbox = (account: string, a: {
   name: string;
   snapshotId?: string;
+  templateId?: string;
+  expectedOrg: string;
   vcpus: number;
   memMiB: number;
   autoSuspendAfterSeconds?: number;

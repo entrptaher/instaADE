@@ -93,10 +93,50 @@ pub fn switch_org(accounts: Shared<'_>, account: String, org_id: String) -> Res<
     accounts.named(&account)?.switch_org(&org_id)
 }
 
-/// What the workspace used this month. The Usage screen shows a failure itself.
 #[tauri::command]
-pub async fn get_usage(accounts: Shared<'_>, account: String, org_id: String) -> Res<UsageView> {
-    accounts.named(&account)?.usage(&org_id).await
+pub async fn account_hub(
+    hub: State<'_, Arc<crate::account_hub::Hub>>,
+    accounts: Shared<'_>,
+    action: crate::account_hub::Action,
+) -> Res<bool> {
+    hub.control(action, accounts.inner())
+        .await
+        .map_err(|e| ErrorView::other(e.to_string()))
+}
+
+/// Read the visible workspace names without changing the selected account.
+#[tauri::command]
+pub fn usage_accounts(
+    accounts: Shared<'_>,
+) -> Vec<(crate::accounts::AccountView, Vec<crate::app::OrgView>)> {
+    accounts
+        .state()
+        .accounts
+        .into_iter()
+        .map(|a| {
+            let orgs = accounts
+                .named(&a.id)
+                .ok()
+                .map(|c| c.state())
+                .filter(|s| s.signed_in && s.login.is_some() && s.login == a.login)
+                .map(|s| s.orgs)
+                .unwrap_or_default();
+            (a, orgs)
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn get_usage(
+    accounts: Shared<'_>,
+    account: String,
+    org_id: String,
+    summary: Option<bool>,
+) -> Res<UsageView> {
+    accounts
+        .named(&account)?
+        .usage(&org_id, summary.unwrap_or(false))
+        .await
 }
 
 #[tauri::command]
@@ -106,6 +146,8 @@ pub async fn create_sandbox(
     account: String,
     name: String,
     snapshot_id: Option<String>,
+    template_id: Option<String>,
+    expected_org: String,
     vcpus: u32,
     memMiB: u32,
     auto_suspend_after_seconds: Option<i64>,
@@ -116,6 +158,8 @@ pub async fn create_sandbox(
         .create_sandbox(CreateArgs {
             name,
             snapshot_id,
+            template_id,
+            expected_org: Some(expected_org),
             vcpus,
             mem_mib: memMiB,
             auto_suspend_after_seconds,
@@ -214,8 +258,8 @@ pub async fn pair_again(accounts: Shared<'_>, id: String, ade: Option<Ade>) -> R
 }
 
 #[tauri::command]
-pub async fn copy_t3_pairing_link(core: Shared<'_>, id: String) -> Res<()> {
-    core.inner().clone().copy_t3_pairing_link(&id).await
+pub async fn copy_t3_pairing_link(accounts: Shared<'_>, id: String) -> Res<()> {
+    accounts.of_sandbox(&id)?.copy_t3_pairing_link(&id).await
 }
 
 /// Copies a new pairing URL of the sandbox's T3 proxy, for T3 Code's Add route (the T3 switch

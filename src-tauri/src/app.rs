@@ -553,6 +553,8 @@ pub struct AppState {
     /// Local Dev uses the existing Preview connection and cannot manage its sign-ins.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub linked_dev: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hub_stopped: bool,
     /// The account of this computer the rest of the state is about, also while its sign-in
     /// shows. Not a user id.
     pub account_id: String,
@@ -586,6 +588,8 @@ pub struct AppState {
     pub sizes: Vec<SizeChoice>,
     pub sleep_choices: Vec<SleepChoice>,
     pub snapshots: Vec<SnapshotView>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub linux_templates: Vec<String>,
     pub mcp: McpStatus,
     pub progress: Option<ProgressView>,
     /// The old app (Instabox.app) left next to this one, offered to move to the Trash.
@@ -627,6 +631,8 @@ pub struct Data {
     pub preview_pairings: HashSet<String>,
     /// The user `connected` was loaded for. `None` until the account is known.
     pub connected_user: Option<i64>,
+    // Kept through a failed org lookup until membership can be verified.
+    pub pending_workspace: Option<String>,
     /// The hash of the probe an Open installed or found on each sandbox, per ADE
     /// (`Ade::probe_on_open`). Kept while the app runs, for the signed-in account.
     pub open_probes: HashMap<(String, Ade), String>,
@@ -1062,6 +1068,20 @@ impl AppState {
             .filter(|(o, _)| Some(o) == org_id.as_ref())
             .map(|(_, step)| *step);
         self.sandboxes = sandbox_views(d, org_id.as_deref(), now);
+        self.linux_templates = d
+            .templates
+            .iter()
+            .filter(|t| {
+                is_linux_template(t)
+                    && t.creatable
+                    && t.latest
+                    && !t.hidden
+                    && !t.id.starts_with("gpu")
+            })
+            .map(|t| t.id.clone())
+            .collect();
+        self.linux_templates.sort();
+        self.linux_templates.dedup();
         self.snapshots = snapshot_views(&d.snapshots, &d.templates, org_id.as_deref());
         self.tier = tier;
         self.org_id = org_id;
@@ -1352,6 +1372,8 @@ pub struct SyncJob {
 pub struct CreateArgs {
     pub name: String,
     pub snapshot_id: Option<String>,
+    pub template_id: Option<String>,
+    pub expected_org: Option<String>,
     pub vcpus: u32,
     pub mem_mib: u32,
     pub auto_suspend_after_seconds: Option<i64>,
@@ -1569,9 +1591,24 @@ async fn detect(ade: Ade) -> Option<String> {
         .flatten()
 }
 
-/// The desktop version of each ADE that runs on this computer; None: not found.
-async fn detect_local() -> Vec<(Ade, Option<String>)> {
-    detect_each(ade::local(), Ade::detect).await
+type DesktopVersions = Vec<(Ade, Option<String>)>;
+
+/// All accounts inspect the same installed apps. Share the expensive version
+/// probes across concurrent logins and their first refresh. Opening an app
+/// still verifies it independently. Check again bypasses the short cache.
+async fn detect_local(force: bool) -> DesktopVersions {
+    static LAST: tokio::sync::Mutex<Option<(Instant, DesktopVersions)>> =
+        tokio::sync::Mutex::const_new(None);
+    let mut last = LAST.lock().await;
+    if !force
+        && let Some((at, versions)) = &*last
+        && at.elapsed() < Duration::from_secs(5)
+    {
+        return versions.clone();
+    }
+    let versions = detect_each(ade::local(), Ade::detect).await;
+    *last = Some((Instant::now(), versions.clone()));
+    versions
 }
 
 /// Runs `detect` for every ADE at once, off the async runtime: each may block for seconds,
@@ -2156,6 +2193,11 @@ impl Core {
     /// it belongs to, and whatever `f` reads from the state.
     fn signed_in_with<R>(&self, f: impl FnOnce(&Inner) -> R) -> Res<(Client, u64, R)> {
         let g = self.lock();
+        if g.state.hub_stopped {
+            return Err(ErrorView::other(
+                "Start the account hub in Settings to use live sandboxes.",
+            ));
+        }
         let client = g.client.clone().ok_or_else(not_signed_in)?;
         Ok((client, g.account, f(&g)))
     }
@@ -2172,13 +2214,29 @@ impl Core {
     /// are read or saved, and no account transition or sign-out is sent.
     #[cfg(all(target_os = "macos", debug_assertions))]
     pub(crate) fn attach_dev(&self, link: &crate::local_dev::Link) -> anyhow::Result<()> {
-        let session = Arc::new(link.session());
-        let client = Client::from_preview(link.base.clone(), session.clone())?;
+        let (session, client) = link.connection()?;
         let mut inner = self.lock();
         inner.session = Some(session);
         inner.client = Some(client);
         inner.state.signed_in = true;
         Ok(())
+    }
+
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    pub(crate) fn disconnect_dev(&self) {
+        self.update(|i| {
+            i.client = None;
+            i.state.hub_stopped = true;
+        });
+    }
+
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    pub(crate) fn connect_dev(&self, (session, client): (Arc<Session>, Client)) {
+        self.update(|i| {
+            i.client = Some(client);
+            i.session = Some(session);
+            i.state.hub_stopped = false;
+        });
     }
 
     /// The instabox client of the account signed in now, if any (the T3 proxy reads with it).
@@ -2570,7 +2628,7 @@ impl Core {
                 None
             })
         };
-        self.start_with(load, Ade::detect).await;
+        self.start_with(load, detect_local(false)).await;
     }
 
     /// `start` with `load`, the read of the saved session, and `detect`, which finds an ADE's
@@ -2581,11 +2639,11 @@ impl Core {
     async fn start_with(
         self: &Arc<Self>,
         load: impl FnOnce() -> Option<Session> + Send + 'static,
-        detect: fn(Ade) -> Option<String>,
+        detect: impl std::future::Future<Output = DesktopVersions>,
     ) {
         let since = self.account();
         let apps = async {
-            let (found, apps) = tokio::join!(detect_each(ade::local(), detect), self.detect_apps());
+            let (found, apps) = tokio::join!(detect, self.detect_apps());
             self.update(|i| {
                 for (ade, v) in found {
                     i.state.set_desktop(ade, v);
@@ -2666,7 +2724,11 @@ impl Core {
         let Ok((client, account, no_me)) = self.signed_in_with(|i| i.data.me.is_none()) else {
             return (Vec::new(), None);
         };
-        let full = full || no_me;
+        let full = full
+            || no_me
+            || self
+                .read_in(account, |i| i.data.pending_workspace.is_some())
+                .unwrap_or(false);
         let loading = |tasks: &[LoadTask]| {
             if no_me {
                 self.update_in(account, |i| i.state.load_tasks = tasks.to_vec());
@@ -2702,7 +2764,7 @@ impl Core {
                 self.track_read(account, no_me, Templates, client.templates()),
                 self.track_read(account, no_me, Snapshots, client.snapshots())
             );
-            let (found, apps) = tokio::join!(detect_local(), self.detect_apps());
+            let (found, apps) = tokio::join!(detect_local(false), self.detect_apps());
             Some((me, orgs, templates, snapshots, found, apps))
         } else {
             None
@@ -2717,6 +2779,15 @@ impl Core {
         if user.is_some() {
             loading(&[LoadTask::Pairings]);
         }
+        let saved_workspace =
+            if no_me && let (Some(user), Some(store)) = (user, self.settings.get().cloned()) {
+                tokio::task::spawn_blocking(move || store.workspace(user))
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
         let connected = self.load_connected(user, account).await;
         #[cfg(all(target_os = "macos", debug_assertions))]
         let preview = match user {
@@ -2727,6 +2798,9 @@ impl Core {
         let jobs = self.update_in(account, |i| {
             let mut failure: Option<ErrorView> = None;
             if no_me {
+                if i.state.org_id.is_none() && i.data.me.is_none() {
+                    i.data.pending_workspace = saved_workspace;
+                }
                 i.state.load_tasks.clear();
             }
             #[cfg(all(target_os = "macos", debug_assertions))]
@@ -2771,7 +2845,16 @@ impl Core {
                     Err(e) => failure = Some(e.into()),
                 }
                 if let Ok(v) = orgs {
+                    if let Some(preferred) = i.data.pending_workspace.take()
+                        && v.iter().any(|o| o.id == preferred)
+                    {
+                        i.state.org_id = Some(preferred);
+                    }
                     i.data.orgs = v;
+                } else if i.data.pending_workspace.is_some() {
+                    failure = Some(ErrorView::other(
+                        "Waiting for your saved workspace. Retrying automatically.",
+                    ));
                 }
                 if let Ok(v) = templates {
                     i.data.templates = v;
@@ -2838,7 +2921,7 @@ impl Core {
     /// Looks for the ADEs' desktop apps on this computer now (the "Check again" button),
     /// instead of waiting for the next full refresh.
     pub async fn find_ades(&self) -> FoundAdes {
-        let (versions, apps) = tokio::join!(detect_local(), self.detect_apps());
+        let (versions, apps) = tokio::join!(detect_local(true), self.detect_apps());
         FoundAdes { versions, apps }
     }
 
@@ -3192,7 +3275,11 @@ impl Core {
                 continue;
             }
             let state = self.state();
-            if !state.signed_in || state.starting || !state.load_tasks.is_empty() {
+            if !state.signed_in
+                || state.hub_stopped
+                || state.starting
+                || !state.load_tasks.is_empty()
+            {
                 continue;
             }
             last = Instant::now();
@@ -3260,39 +3347,65 @@ impl Core {
         self.end(Next::Nobody)
     }
 
-    pub fn switch_org(&self, org_id: &str) -> Res<()> {
-        let r = self.update(|i| {
-            if i.data.orgs.iter().any(|o| o.id == org_id) {
-                i.state.org_id = Some(org_id.to_string());
-                i.rebuild();
-                Ok(())
-            } else {
-                Err(ErrorView::other("Unknown organization"))
-            }
+    pub fn switch_org(self: &Arc<Self>, org_id: &str) -> Res<()> {
+        let where_to = self.read_in(self.account(), |i| {
+            (
+                i.account,
+                i.data.user(),
+                i.data.orgs.iter().any(|o| o.id == org_id),
+            )
         });
-        self.settle(r)
+        let Some((account, user, true)) = where_to else {
+            return self.settle(Err(ErrorView::other("Unknown organization")));
+        };
+        if let (Some(user), Some(settings)) = (user, self.settings.get())
+            && let Err(e) = settings.save_workspace(user, org_id, &self.gate(account))
+        {
+            return self.settle_in(account, Err(ErrorView::other(e)));
+        }
+        let r = self
+            .update_in(account, |i| {
+                if i.data.orgs.iter().any(|o| o.id == org_id) {
+                    i.data.pending_workspace = None;
+                    i.state.org_id = Some(org_id.to_string());
+                    i.rebuild();
+                    Ok(())
+                } else {
+                    Err(ErrorView::other("Unknown organization"))
+                }
+            })
+            .ok_or_else(account_changed)?;
+        self.settle_in(account, r)
     }
 
     /// What workspace `org_id` used this month (`usage::view`). The Usage screen shows a failure
     /// itself, so this leaves `state.error` alone. Without the list of sandboxes, which older
     /// servers do not have, the rest still comes.
-    pub async fn usage(&self, org_id: &str) -> Res<usage::UsageView> {
+    pub async fn usage(&self, org_id: &str, summary: bool) -> Res<usage::UsageView> {
         let r = async {
             let (client, account, known) =
-                self.signed_in_with(|i| i.data.orgs.iter().any(|o| o.id == org_id))?;
+                self.signed_in_with(|i| i.state.orgs.iter().any(|o| o.id == org_id))?;
             if !known {
                 return Err(ErrorView::other("Unknown organization"));
             }
-            let (all, each) = tokio::join!(
-                client.usage(Some(org_id)),
-                client.usage_by_machine(org_id, usage::LISTED)
-            );
+            let (all, each) = tokio::join!(client.usage(Some(org_id)), async {
+                if summary {
+                    None
+                } else {
+                    client.usage_by_machine(org_id, usage::LISTED).await.ok()
+                }
+            });
             let all = all.map_err(ErrorView::from)?;
             // Another person's numbers are not for the one signed in now.
             if self.account() != account {
                 return Err(account_changed());
             }
-            Ok(usage::view(org_id, &all, each.ok().as_ref()))
+            if all.org.as_ref().is_some_and(|org| org.id != org_id) {
+                return Err(ErrorView::other(
+                    "The server returned usage for a different workspace.",
+                ));
+            }
+            Ok(usage::view(org_id, &all, each.as_ref()))
         }
         .await;
         if r.is_err() {
@@ -3338,9 +3451,39 @@ impl Core {
     }
 
     async fn create_sandbox_now(self: &Arc<Self>, a: CreateArgs) -> Res<()> {
-        let (client, account, org_id) = match self.signed_in_with(|i| i.state.org_id.clone()) {
+        let (client, account, (org_id, source)) = match self.signed_in_with(|i| {
+            let state = &i.state;
+            let source = match (&a.snapshot_id, &a.template_id) {
+                _ if i.data.pending_workspace.is_some() => None,
+                (Some(id), None) if state.snapshots.iter().any(|s| &s.id == id) => {
+                    Some(Source::Snapshot(id.clone()))
+                }
+                (None, Some(id)) if state.linux_templates.contains(id) => {
+                    Some(Source::Template(id.clone()))
+                }
+                (None, None) => Some(Source::Standard),
+                _ => None,
+            };
+            (state.org_id.clone(), source)
+        }) {
             Ok(v) => v,
             Err(e) => return self.settle(Err(e)),
+        };
+        if a.expected_org.is_some() && a.expected_org != org_id {
+            return self.settle_in(
+                account,
+                Err(ErrorView::other(
+                    "The workspace changed. Review the new sandbox settings.",
+                )),
+            );
+        }
+        let Some(source) = source else {
+            return self.settle_in(
+                account,
+                Err(ErrorView::other(
+                    "That template or snapshot is no longer available. Select another source.",
+                )),
+            );
         };
         let version = match a.ade {
             Some(ade) => match self.desktop_version(ade).await {
@@ -3363,7 +3506,7 @@ impl Core {
         };
         let req = NewSandbox {
             name: a.name,
-            source: a.snapshot_id.map_or(Source::Standard, Source::Snapshot),
+            source,
             spec: MachineSpec {
                 vcpus: a.vcpus,
                 mem_mib: a.mem_mib,
@@ -6942,6 +7085,7 @@ mod tests {
             connected: HashSet::from(["a".to_string(), "b".to_string(), "e".to_string()]),
             preview_pairings: HashSet::new(),
             connected_user: Some(7),
+            pending_workspace: None,
             open_probes: HashMap::new(),
             steps_done: HashSet::new(),
             steps_done_loaded: false,
@@ -7116,6 +7260,7 @@ mod tests {
             "sandboxes",
             "sizes",
             "sleepChoices",
+            "linuxTemplates",
             "snapshots",
             "mcp",
             "progress",
@@ -7321,6 +7466,26 @@ mod tests {
     }
 
     #[test]
+    fn only_current_creatable_linux_templates_can_be_selected() {
+        let mut d = data();
+        let mut old = template("retired", None, None);
+        old.creatable = false;
+        let mut hidden = template("internal", None, None);
+        hidden.hidden = true;
+        let mut previous = template("old", None, None);
+        previous.latest = false;
+        d.templates.extend([
+            old,
+            hidden,
+            previous,
+            template("universal", Some("linux"), None),
+        ]);
+        let mut s = AppState::default();
+        s.apply(&d, now());
+        assert_eq!(s.linux_templates, ["agent-browser", "universal"]);
+    }
+
+    #[test]
     fn a_marked_sandbox_not_connected_from_here_is_left_alone() {
         let mut d = data();
         // A teammate connected "t": it has the server mark but is not in the local set.
@@ -7521,7 +7686,7 @@ mod tests {
                     Arc::new(MemoryStore::default()),
                 )
             },
-            |_| None,
+            detect_each(ade::local(), |_| None),
         )
         .await;
         let states = emitted.lock().unwrap().clone();
@@ -7549,7 +7714,7 @@ mod tests {
                     Arc::new(MemoryStore::default()),
                 )
             },
-            |_| None,
+            detect_each(ade::local(), |_| None),
         )
         .await;
         let mut tasks: Vec<_> = std::mem::take(&mut *emitted.lock().unwrap())
@@ -7640,7 +7805,7 @@ mod tests {
                     Arc::new(MemoryStore::default()),
                 )
             },
-            slow_detect::<2>,
+            detect_each(ade::local(), slow_detect::<2>),
         )
         .await;
         let (after, apps_then) = shown.await.unwrap();
@@ -7683,7 +7848,7 @@ mod tests {
             let b = base.clone();
             core.start_with(
                 move || Session::load_from(&b, None, store),
-                slow_detect::<1>,
+                detect_each(ade::local(), slow_detect::<1>),
             )
             .await;
             let first = emitted.lock().unwrap()[0].clone();
@@ -7714,7 +7879,8 @@ mod tests {
             assert!(c.read_again());
             None
         };
-        core.start_with(load, |_| None).await;
+        core.start_with(load, detect_each(ade::local(), |_| None))
+            .await;
         assert!(core.state().starting);
     }
 
@@ -7773,6 +7939,35 @@ mod tests {
             .mount(&server)
             .await;
         server
+    }
+
+    #[tokio::test]
+    async fn saved_team_is_restored_after_a_transient_org_failure() {
+        use wiremock::{Mock, ResponseTemplate, matchers::path};
+        let server = account_server().await;
+        let base = Url::parse(&server.uri()).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let settings = crate::settings::FileSettings::new(dir.path().join("settings.json"));
+        settings
+            .save_workspace(7, "team", &crate::gate::Open)
+            .unwrap();
+        let core = launching_core(&base, &Arc::default());
+        core.set_settings(Arc::new(settings));
+        let session = Session::load_from(
+            &base,
+            Some("ibk_test".into()),
+            Arc::new(MemoryStore::default()),
+        )
+        .unwrap();
+        core.install_session(session, core.account());
+        core.refresh(true).await;
+        assert_eq!(core.lock().data.pending_workspace.as_deref(), Some("team"));
+        Mock::given(path("/v1/orgs")).respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "orgs":[{"id":"org-me","name":"Mine","personal":true,"tier":"free"},{"id":"team","name":"Team","tier":"pro","personal":false}]
+        }))).mount(&server).await;
+        core.refresh(false).await;
+        assert_eq!(core.state().org_id.as_deref(), Some("team"));
+        assert!(core.lock().data.pending_workspace.is_none());
     }
 
     /// A local front for a mock API that drops the next connections it gets, after reading
@@ -8710,6 +8905,7 @@ mod tests {
             Arc::new(|_| {}),
             PathBuf::from("/nonexistent"),
         );
+        let core = Arc::new(core);
         assert!(core.switch_org("nope").is_err());
         assert_eq!(core.state().error.unwrap().message, "Unknown organization");
         assert!(core.open_url("file:///etc/passwd").is_err());
@@ -9866,6 +10062,8 @@ mod tests {
         );
         sign_in_as(&core, &base, 7);
         core.create_sandbox(CreateArgs {
+            expected_org: None,
+            template_id: None,
             name: "dev 1".into(),
             snapshot_id: None,
             vcpus: 2,
@@ -10439,6 +10637,8 @@ mod tests {
 
         let e = core
             .create_sandbox(CreateArgs {
+                expected_org: None,
+                template_id: None,
                 name: "dev 1".into(),
                 snapshot_id: None,
                 vcpus: 2,
@@ -13148,6 +13348,8 @@ mod tests {
         let (server, base) = herdr_server(serde_json::json!({}), herdr_installed()).await;
         let (core, opened) = herdr_core(&base, true);
         core.create_sandbox(CreateArgs {
+            expected_org: None,
+            template_id: None,
             name: "dev 1".into(),
             snapshot_id: None,
             vcpus: 2,
@@ -13503,19 +13705,22 @@ mod tests {
             .await;
         let base = Url::parse(&format!("{}/", server.uri())).unwrap();
         let core = core_on(base.clone(), Arc::new(MemoryConnectedStore::default()));
-        assert!(core.usage("org-team").await.is_err(), "nobody is signed in");
+        assert!(
+            core.usage("org-team", false).await.is_err(),
+            "nobody is signed in"
+        );
         sign_in_as(&core, &base, 7);
         two_workspaces(&core);
-        let u = core.usage("org-team").await.unwrap();
+        let u = core.usage("org-team", false).await.unwrap();
         assert_eq!(u.org_id, "org-team");
         assert_eq!(u.cost.unwrap().total, 3.5);
-        assert_eq!((u.sandboxes.used, u.sandboxes.max), (2.0, Some(10.0)));
+        assert_eq!((u.sandboxes.used, u.sandboxes.max), (Some(2.0), Some(10.0)));
         assert_eq!(u.by_sandbox, None);
-        let e = core.usage("org-me").await.unwrap_err();
+        let e = core.usage("org-me", false).await.unwrap_err();
         assert!(e.message.contains("Not yours"), "{e:?}");
         assert_eq!(core.state().error, None);
         // A workspace that is not the user's is never asked for.
-        assert!(core.usage("org-other").await.is_err());
+        assert!(core.usage("org-other", false).await.is_err());
         let asked = server.received_requests().await.unwrap();
         assert!(
             !asked
@@ -13662,6 +13867,8 @@ mod tests {
         let (server, base) = amp_server(serde_json::json!({}), amp_installed()).await;
         let (core, opened) = amp_core(&base, true);
         core.create_sandbox(CreateArgs {
+            expected_org: None,
+            template_id: None,
             name: "dev 1".into(),
             snapshot_id: None,
             vcpus: 2,
@@ -14132,6 +14339,8 @@ mod tests {
         let e = d
             .core
             .create_sandbox(CreateArgs {
+                expected_org: None,
+                template_id: None,
                 name: "dev 2".into(),
                 snapshot_id: None,
                 vcpus: 2,
@@ -15254,6 +15463,8 @@ mod tests {
             .update(|i| i.state.set_desktop(Ade::Orca, Some("1.4.269".into())));
         o.core
             .create_sandbox(CreateArgs {
+                expected_org: None,
+                template_id: None,
                 name: "dev 1".into(),
                 snapshot_id: None,
                 vcpus: 2,
@@ -15705,6 +15916,8 @@ mod tests {
             let e = o
                 .core
                 .create_sandbox(CreateArgs {
+                    expected_org: None,
+                    template_id: None,
                     name: "dev 1".into(),
                     snapshot_id: None,
                     vcpus: 2,
@@ -16315,6 +16528,8 @@ mod tests {
         let p = paseo_core(&base, OrcaHere::Real, true);
         p.core
             .create_sandbox(CreateArgs {
+                expected_org: None,
+                template_id: None,
                 name: "dev 1".into(),
                 snapshot_id: None,
                 vcpus: 2,
@@ -16575,6 +16790,8 @@ mod tests {
         let c = p.core.clone();
         let (create, deleted) = flow_then_delete(&p.core, Duration::from_millis(200), async move {
             c.create_sandbox(CreateArgs {
+                expected_org: None,
+                template_id: None,
                 name: "dev 1".into(),
                 snapshot_id: None,
                 vcpus: 2,
@@ -17892,6 +18109,8 @@ mod tests {
             .update(|i| i.state.set_desktop(Ade::Orca, Some("1.4.269".into())));
         o.core
             .create_sandbox(CreateArgs {
+                expected_org: None,
+                template_id: None,
                 name: "dev 1".into(),
                 snapshot_id: None,
                 vcpus: 2,

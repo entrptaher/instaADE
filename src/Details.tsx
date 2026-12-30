@@ -121,6 +121,7 @@ export default function Details({ state, sandbox: s, run, mode, agents, onAgentS
   const connectedAdeId = useId();
   const [ssh, setSsh] = useState<Ssh>(null);
   const [copied, setCopied] = useState(false);
+  const [reviewLink, setReviewLink] = useState(false);
   const [linkCopy, setLinkCopy] = useState<"idle" | "pending" | "copied">("idle");
   useEffect(() => {
     if (linkCopy !== "copied") return;
@@ -128,6 +129,7 @@ export default function Details({ state, sandbox: s, run, mode, agents, onAgentS
     return () => clearTimeout(timer);
   }, [linkCopy]);
   const copyLink = async () => {
+    setReviewLink(false);
     setLinkCopy("pending");
     const ok = await run(() => copyT3PairingLink(s.id));
     setLinkCopy(ok ? "copied" : "idle");
@@ -366,13 +368,22 @@ export default function Details({ state, sandbox: s, run, mode, agents, onAgentS
             )}
           </section>
 
+          {paired && reviewLink && (
+            <section className="info" aria-label="Review pairing link">
+              <p>{!running && "This wakes the sandbox and can incur compute charges. "}T3 may update its setup and publish a port. Only share the link with a device you trust.</p>
+              <div className="row-buttons">
+                <button className="btn" onClick={() => setReviewLink(false)}>Cancel</button>
+                <button className="btn primary" onClick={copyLink}>{running ? "Confirm copy" : "Wake and copy"}</button>
+              </div>
+            </section>
+          )}
           {paired && (
             <div className="pair">
               <button className="btn md" onClick={() => run(() => pairAgain(s.id))}>
                 Pair again
               </button>
-              <button className="btn md" disabled={linkCopy === "pending"} onClick={copyLink} aria-live="polite">
-                {linkCopy === "copied" ? "Copied!" : "Copy pairing link"}
+              <button className="btn md" disabled={reviewLink || linkCopy === "pending" || BUSY.includes(s.state)} onClick={() => setReviewLink(true)} aria-live="polite">
+                {linkCopy === "copied" ? "Copied!" : linkCopy === "pending" ? "Copying…" : "Copy pairing link"}
               </button>
               {!s.desktopBehind && (
                 <button className="btn md" onClick={() => run(() => reinstallT3(s.id))}>

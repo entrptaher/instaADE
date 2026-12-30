@@ -154,6 +154,7 @@
       "label": "After 30 min"
     }
   ],
+  "linuxTemplates": ["agent-browser"],
   "snapshots": [
     {
       "id": "s1",

@@ -42,10 +42,22 @@ pub(crate) struct Link {
     pub account: Account,
     pub base: Url,
     key: String,
-    _connection: UnixStream,
+    connection: UnixStream,
 }
 
 impl Link {
+    // After the one response this stream stays silent until the owner exits.
+    pub fn alive(&self) -> bool {
+        let mut stream = &self.connection;
+        matches!(stream.read(&mut [0]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
+    }
+
+    pub fn connection(&self) -> Result<(Arc<Session>, crate::api::Client)> {
+        let session = Arc::new(self.session());
+        let client = crate::api::Client::from_preview(self.base.clone(), session.clone())?;
+        Ok((session, client))
+    }
+
     pub fn session(&self) -> Session {
         Session::load_from(
             &self.base,
@@ -75,6 +87,17 @@ fn request(dir: &Path, user: Option<i64>) -> Result<(UnixStream, Answer)> {
     Ok((connection, serde_json::from_str(&line)?))
 }
 
+pub(crate) fn signed_in_users(dir: &Path) -> Result<HashSet<i64>> {
+    let (_, Answer::Accounts(rows)) = request(dir, None)? else {
+        anyhow::bail!("No account list");
+    };
+    Ok(rows
+        .into_iter()
+        .filter(|a| a.signed_in)
+        .map(|a| a.user_id)
+        .collect())
+}
+
 pub(crate) fn connect(dir: &Path) -> Result<Vec<Link>> {
     let (_, Answer::Accounts(mut accounts)) = request(dir, None)
         .context("Open the signed-in InstaADE Preview before starting InstaADE Dev")?
@@ -96,12 +119,13 @@ pub(crate) fn connect(dir: &Path) -> Result<Vec<Link>> {
                 port != 0 && key.starts_with("ibk_"),
                 "Invalid local endpoint"
             );
+            connection.set_nonblocking(true)?;
             let base = Url::parse(&format!("http://127.0.0.1:{port}/"))?;
             Ok(Link {
                 account,
                 base,
                 key,
-                _connection: connection,
+                connection,
             })
         })
         .collect()

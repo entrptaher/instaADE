@@ -2095,11 +2095,9 @@ pub(crate) mod tests {
         let owner = Computer::new().await;
         let preview = owner.two().await;
         let dir = owner.dir.path().join("cli");
-        let listener = tokio::spawn({
-            let dir = dir.clone();
-            let preview = preview.clone();
-            async move { crate::cli_bridge::listen(&dir, preview).await.unwrap() }
-        });
+        use crate::account_hub::{Action, Hub};
+        let listener = Hub::owner(dir.clone());
+        assert!(listener.control(Action::Start, &preview).await.unwrap());
         until("desktop socket", || dir.join("desktop.sock").exists()).await;
         let dev = Computer::new().await;
         dev.locked.store(true, SeqCst);
@@ -2120,13 +2118,27 @@ pub(crate) mod tests {
             assert_eq!(names(&app), ["m-bo"]);
             app.switch(&id_of(&app, "alex")).await.unwrap();
             assert_eq!(names(&app), ["m-alex"]);
+            let dev_hub = Hub::dev(dir.clone(), &app, links);
+            assert!(dev_hub.control(Action::Status, &app).await.unwrap());
+            assert!(!dev_hub.control(Action::Stop, &app).await.unwrap());
+            assert!(app.shown().current_client().is_none());
+            assert!(app.state().hub_stopped);
+            assert!(listener.control(Action::Restart, &preview).await.unwrap());
+            assert!(dev_hub.control(Action::Start, &app).await.unwrap());
+            assert!(dev_hub.control(Action::Restart, &app).await.unwrap());
+            for core in app.cores() {
+                core.refresh(true).await;
+            }
+            assert_eq!(names(&app), ["m-alex"]);
+            assert!(!app.state().hub_stopped);
             assert_eq!(names(&preview), ["m-bo"]);
             assert_eq!(std::fs::read(owner.file()).unwrap(), before);
             let disk = std::fs::read_to_string(dev.file()).unwrap();
             assert!(!disk.contains("ibk_") && !disk.contains("at-") && !disk.contains("rt-"));
             assert!(owner.world.0.lock().unwrap().logged_out.is_empty());
         }
-        listener.abort();
+        assert!(!listener.control(Action::Stop, &preview).await.unwrap());
+        assert!(!listener.control(Action::Status, &preview).await.unwrap());
     }
 
     #[cfg(unix)]
@@ -4468,8 +4480,25 @@ curl -fsS -H "X-Api-Key: $INSTABOX_API_KEY" "$INSTABOX_SERVER/v1/$path" | python
                                     must.remove(login);
                                 }
                             }
-                            // The only account may take a sign-in without a name.
-                            Do::Approve(_) if fails > 0 && before.len() < 2 => must.clear(),
+                            // A concurrent sign-out may leave only the account being
+                            // replaced before a sign-in without a name finishes.
+                            Do::Approve(_) if fails > 0 && !a.shown().glance().signed_in => {
+                                let id = &a.state().account_id;
+                                let others_remain = before.iter().any(|v| {
+                                    v.id != *id
+                                        && ![&x, &y].iter().any(
+                                            |op| matches!(op, Do::SignOut(gone) if gone == &v.id),
+                                        )
+                                });
+                                if !others_remain
+                                    && let Some(login) = before
+                                        .iter()
+                                        .find(|v| v.id == *id)
+                                        .and_then(|v| v.login.as_ref())
+                                {
+                                    must.remove(login);
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -4517,6 +4546,11 @@ curl -fsS -H "X-Api-Key: $INSTABOX_API_KEY" "$INSTABOX_SERVER/v1/$path" | python
             assert!(must.is_subset(&here), "{after}: {must:?} not in {here:?}");
             must = here;
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_sign_out_and_unnamed_approval_seed_70() {
+        anything_goes(70, 30).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

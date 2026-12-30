@@ -1643,13 +1643,11 @@ pre.banner-text {
   outline: 2px solid var(--muted);
   outline-offset: 2px;
 }
-/* The one-time tip under the switcher, drawn like its menu and right-aligned with it. It floats
-   over the list, so nothing moves when it comes or goes. It covers New sandbox until Got it, on
-   purpose. */
+/* Keep New sandbox reachable while the first-run tip is visible. */
 .ade-tip {
-  position: absolute;
-  top: 46px;
-  right: 12px;
+  position: relative;
+  width: fit-content;
+  margin: 6px 12px 6px auto;
   z-index: 6;
   display: flex;
   align-items: center;
@@ -2310,3 +2308,35 @@ ul.group {
   padding: 5px 6px;
 }
 .cli-selection .row-buttons { justify-content: flex-end; }
+
+.usage-tabs { grid-template-columns: 1fr 1fr; }
+.usage-login { margin: 0; font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
+.usage-link { width: 100%; background: transparent; text-align: left; border: 0; color: inherit; cursor: pointer; }
+.usage-link:hover { background: var(--hover); }
+.usage-link .fact { flex: 1; min-width: 0; }
+.usage-link svg { color: var(--muted); flex-shrink: 0; }
+.usage-view .usage-total-line { flex-wrap: wrap; }
+.creation-context, .create-review { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.creation-context strong, .create-review strong { font-weight: 550; color: var(--text); }
+.create-review { border-top: 1px solid var(--border); padding: 12px 16px; color: var(--soft); font-size: 12px; overflow-wrap: anywhere; max-height: 152px; overflow-y: auto; }
+.hub-status, .hub-buttons { display: flex; align-items: center; gap: 7px; }
+.hub-status { color: var(--soft); }
+.hub-buttons { flex-wrap: wrap; justify-content: flex-end; }
+.hub-buttons > .small { color: var(--soft); line-height: 1.5; }
+.hub-help { color: var(--muted); line-height: 1.5; }
+.hub-help summary { cursor: pointer; color: var(--soft); }
+.hub-help p { margin: 6px 0 0; }
+.account-profile[data-confirming="true"] { flex-wrap: wrap; }
+.account-profile[data-confirming="true"] .row-buttons { flex-basis: 100%; justify-content: flex-end; }
+.account-profile[data-confirming="true"] .account-name { white-space: normal; overflow-wrap: anywhere; }
+.usage-link:focus-visible, .seg button:focus-visible { outline-offset: -2px; }
+.usage-index { padding: 0; gap: 18px; }
+.usage-index .usage-link { min-height: 52px; padding: 6px 10px; }
+.usage-return { align-self: flex-start; }
+.hub-buttons, .group-row.plain.hub-buttons { padding: 9px 10px; }
+.hub-status + .small { min-width: 0; }
+.settings-view .group-row.plain:has(+ .hub-buttons) { padding-block: 9px; }
+.create-review button { margin-top: 5px; flex-shrink: 0; }
+.usage-value { font-weight: 500; }
+.usage-login { min-width: 0; }
+.workspace-picker > img, .account-picker > img { flex-shrink: 0; }

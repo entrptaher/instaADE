@@ -69,6 +69,8 @@ const reads = () =>
 async function open(state: AppState = base) {
   invoke.mockImplementation((cmd: string, args: { orgId: string }) => {
     if (cmd === "get_state") return Promise.resolve(state);
+    if (cmd === "usage_accounts") return Promise.resolve([[state.accounts[0], state.orgs],
+      [{id: "work",login:"beth",status:"signedIn",attention:false}, [{id:"org-b",name:"Studio",tier:"pro",personal:false}]]]);
     if (cmd === "get_usage") return answer(args.orgId);
     return Promise.resolve(cmd === "agent_status" ? false : undefined);
   });
@@ -182,4 +184,28 @@ test("the rest of the screen stays when a part did not load", async () => {
 
 test("running time reads in minutes, then hours", () => {
   expect([0, 90, 3_570, 3_600, 5_400, 35_900, 36_000, 9_000_000].map(runTime)).toEqual(["0 min", "2 min", "1 h", "1 h", "1.5 h", "10 h", "10 h", "2,500 h"]);
+});
+
+test("compare accounts and inspect another workspace without switching or mixing up bills", async () => {
+  answer = async (orgId) => {
+    if (orgId === "org-me") throw new Error("No access");
+    return {...usage, orgId, cost: {...cost, total: orgId === "org-b" ? 24.31 : 13.86}};
+  };
+  await open({...base,accounts:[...base.accounts,{id:"work", login:"beth",status:"signedIn",attention:false}]});
+  await userEvent.click(await screen.findByRole("button", {name:"All accounts"}));
+  expect(await screen.findByText("Unavailable")).toBeTruthy();
+  const other = await screen.findByRole("button", {name:/Studio.*24.31/});
+  await userEvent.click(other);
+  expect(await screen.findByText("$24.31")).toBeTruthy();
+  expect(screen.queryByText("$13.86")).toBeNull();
+  expect(invoke).toHaveBeenCalledWith("get_usage",{account:"work",orgId:"org-b"});
+  expect(invoke.mock.calls.every(([cmd]) => !["switch_org","switch_account"].includes(cmd))).toBe(true);
+});
+
+test("missing counts stay unknown and an explicit zero remains zero", async () => {
+  answer = async () => ({ ...usage, disk: {used:null,max:64}, snapshots:{used:0,max:3} });
+  await open();
+  const limits=await screen.findByRole("region",{name:"In use now"});
+  expect(within(limits).getByText("Disk").parentElement?.textContent).toContain("Unavailable");
+  expect(within(limits).getByText("Snapshots").parentElement?.textContent).toContain("0 of 3");
 });

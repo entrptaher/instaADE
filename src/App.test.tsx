@@ -41,6 +41,7 @@ const sample: AppState = {
     { vcpus: 4, memMiB: 8192, label: "4 vCPU / 8 GB" },
   ],
   sleepChoices: [{ seconds: 1800, label: "After 30 min" }],
+  linuxTemplates: ["agent-browser"],
   snapshots: [{ id: "s1", name: "snap-s1" }],
   mcp: { claudeCode: true, codex: false },
   progress: null,
@@ -568,6 +569,7 @@ test("paid plan with always on: auto sleep defaults to 30 min, size to the first
   expect(invoke).toHaveBeenCalledWith("create_sandbox", {
     account: "main",
     name: "dev-2",
+    expectedOrg: "org-me",
     snapshotId: undefined,
     vcpus: 2,
     memMiB: 4096,
@@ -594,7 +596,7 @@ test("without 30 min the default is the first choice that sleeps", async () => {
   expect((screen.getByLabelText("Auto sleep") as HTMLSelectElement).value).toBe("300");
 });
 
-test("My snapshot never creates a Standard sandbox and picks the first snapshot that arrives", async () => {
+test("My snapshot blocks creation until an unavailable selection is explicitly replaced", async () => {
   picked("t3");
   show({ tier: "pro" });
   await userEvent.click(await screen.findByRole("button", { name: "New sandbox" }));
@@ -606,10 +608,23 @@ test("My snapshot never creates a Standard sandbox and picks the first snapshot 
   act(() => emit({ ...sample, tier: "pro", snapshots: [] }));
   expect(create.disabled).toBe(true);
   act(() => emit({ ...sample, tier: "pro", snapshots: [{ id: "s2", name: "snap-s2" }] }));
+  expect(create.disabled).toBe(true);
+  await userEvent.selectOptions(screen.getByLabelText("Snapshot"), "s2");
   expect((screen.getByLabelText("Snapshot") as HTMLSelectElement).value).toBe("s2");
   expect(create.disabled).toBe(false);
   await userEvent.click(create);
   expect(invoke).toHaveBeenCalledWith("create_sandbox", expect.objectContaining({ snapshotId: "s2" }));
+});
+
+test("a custom Linux template is reviewed for the selected workspace before creation", async () => {
+  picked("instabox");
+  show({tier:"pro",linuxTemplates:["agent-browser","universal"]});
+  await userEvent.click(await screen.findByRole("button", {name:"New sandbox"}));
+  await userEvent.selectOptions(screen.getByLabelText("Linux template"),"universal");
+  await userEvent.click(screen.getByRole("button", {name:"Create sandbox"}));
+  expect(calls("create_sandbox")).toHaveLength(0);
+  await userEvent.click(screen.getByRole("button", {name:"Confirm creation"}));
+  expect(invoke).toHaveBeenCalledWith("create_sandbox",expect.objectContaining({templateId:"universal",expectedOrg:"org-me"}));
 });
 
 test("My snapshot is off without snapshots", async () => {
@@ -1006,6 +1021,8 @@ test("details copy one pairing link at a time without opening T3 and confirm onl
   await userEvent.click(await screen.findByText("dev-1"));
   const button = screen.getByRole("button", { name: "Copy pairing link" }) as HTMLButtonElement;
   await userEvent.click(button);
+  expect(calls("copy_t3_pairing_link")).toHaveLength(0);
+  await userEvent.click(screen.getByRole("button",{name:"Confirm copy"}));
   expect(button.disabled).toBe(true);
   await userEvent.click(button);
   expect(calls("copy_t3_pairing_link")).toEqual([["copy_t3_pairing_link", { id: "a" }]]);
@@ -1023,6 +1040,7 @@ test("details copy one pairing link at a time without opening T3 and confirm onl
 
   invoke.mockRejectedValueOnce({ kind: "other", message: "Could not copy the pairing link." });
   await userEvent.click(button);
+  await userEvent.click(screen.getByRole("button",{name:"Confirm copy"}));
   expect(await screen.findByText("Could not copy the pairing link.")).toBeTruthy();
   expect(button.disabled).toBe(false);
   expect(screen.queryByText("Copied!")).toBeNull();
@@ -1078,6 +1096,8 @@ test("settings: account, the ADEs on this Mac and start at login", async () => {
   expect(invoke).toHaveBeenCalledWith("refresh_t3");
 
   await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(calls("sign_out")).toHaveLength(0);
+  await userEvent.click(screen.getByRole("button", {name: "Confirm sign out"}));
   expect(invoke).toHaveBeenCalledWith("sign_out", { account: "main" });
 
   await userEvent.click(screen.getByRole("button", { name: "Back to sandboxes" }));
@@ -3121,4 +3141,16 @@ test("command line: never overwrites an existing PATH command outside our instal
   await openSettings();
   expect(await screen.findByText(/Found \/opt\/tools\/instaade/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Add to PATH" })).toBeNull();
+});
+
+test("cancelling a pairing link for a sleeping machine never wakes it", async () => {
+  picked("t3");
+  show({}, [{state:"paused"}]);
+  await userEvent.click(await screen.findByText("dev-1"));
+  await userEvent.click(screen.getByRole("button",{name:"Copy pairing link"}));
+  const review=screen.getByRole("region",{name:"Review pairing link"});
+  expect(review.textContent).toContain("compute charges");
+  await userEvent.click(within(review).getByRole("button",{name:"Cancel"}));
+  expect(calls("copy_t3_pairing_link")).toHaveLength(0);
+  expect(calls("resume")).toHaveLength(0);
 });

@@ -1,3 +1,4 @@
+mod account_hub;
 pub mod accounts;
 pub mod ade;
 pub mod agents;
@@ -257,7 +258,15 @@ pub fn run() {
             let accounts = if linked {
                 let links = local_dev::connect(&cli_shared::config_dir())?;
                 let accounts = Accounts::linked(parts, &links)?;
-                app.manage(links);
+                let hub = account_hub::Hub::dev(cli_shared::config_dir(), &accounts, links);
+                app.manage(hub.clone());
+                let linked_accounts = accounts.clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                        let _ = hub.control(account_hub::Action::Status, &linked_accounts).await;
+                    }
+                });
                 accounts
             } else {
                 Accounts::new(parts)
@@ -325,7 +334,14 @@ pub fn run() {
             }
             app.manage(accounts.clone());
             if !linked {
-                cli_bridge::start(accounts.clone());
+                let hub = account_hub::Hub::owner(cli_shared::config_dir());
+                app.manage(hub.clone());
+                let accounts = accounts.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = hub.control(account_hub::Action::Start, &accounts).await {
+                        eprintln!("InstaADE account hub unavailable: {e:#}");
+                    }
+                });
             }
             let updates = Arc::new(Updater::new(
                 handle.package_info().version.clone(),
@@ -396,7 +412,9 @@ pub fn run() {
             commands::cancel_add_account,
             commands::read_sign_ins,
             commands::switch_org,
+            commands::account_hub,
             commands::get_usage,
+            commands::usage_accounts,
             commands::create_sandbox,
             commands::connect_sandbox,
             commands::dismiss_progress,

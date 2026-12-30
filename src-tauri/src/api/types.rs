@@ -335,9 +335,9 @@ pub struct Usage {
     #[serde(default)]
     pub org: Option<OrgRef>,
     #[serde(default)]
-    pub machines: i64,
+    pub machines: Option<i64>,
     #[serde(default)]
-    pub snapshots: i64,
+    pub snapshots: Option<i64>,
     #[serde(default, rename = "allocatedDiskGiB")]
     pub allocated_disk_gib: Option<f64>,
     /// None also when it does not read: a create needs only `limits`, and must not fail for it.
@@ -378,7 +378,7 @@ pub struct OrgCost {
     #[serde(default)]
     pub credits_expire_at: Option<DateTime<Utc>>,
     #[serde(default, rename = "allocatedDiskGiB")]
-    pub allocated_disk_gib: f64,
+    pub allocated_disk_gib: Option<f64>,
     #[serde(default)]
     pub free_sandbox_hours: f64,
 }

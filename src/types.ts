@@ -75,7 +75,7 @@ export interface UsageCost {
 
 /** max null: no limit. */
 export interface UsageCount {
-  used: number;
+  used: number | null;
   max: number | null;
 }
 
@@ -342,6 +342,7 @@ export interface AppState {
   /** Moves on with every state the back end sends: one with a lower number came late. */
   seq: number;
   linkedDev?: boolean;
+  hubStopped?: boolean;
   /** The account of this computer the rest of the state is about. While a new account signs
    * in, it is not in accounts yet. */
   accountId: string;
@@ -369,6 +370,7 @@ export interface AppState {
   sizes: SizeChoice[];
   sleepChoices: SleepChoice[];
   snapshots: SnapshotView[];
+  linuxTemplates?: string[];
   mcp: McpStatus;
   progress: ProgressView | null;
   oldApp: OldAppView | null;

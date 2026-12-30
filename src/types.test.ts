@@ -25,6 +25,7 @@ describe("AppState fixture", () => {
         "sandboxes",
         "sizes",
         "sleepChoices",
+        "linuxTemplates",
         "snapshots",
         "mcp",
         "progress",

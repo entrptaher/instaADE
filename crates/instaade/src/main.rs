@@ -222,6 +222,11 @@ fn dispatch(mut store: Store, args: Vec<OsString>, shell: bool) -> Result<i32, S
     if is_self_bin(&store.bin) {
         return Err("INSTAADE_INSTABOX_BIN points to instaade itself".into());
     }
+    // Saved SSH commands always use the caller's own instabox login, even if the
+    // desktop is closed or the follow preference cannot be read.
+    if shell && args.first().is_some_and(|s| s == "ssh") {
+        return Ok(exec_instabox(&store, None, &args));
+    }
     let choice = shared::Selection::load(&store.base_dir).map_err(|e| e.to_string())?;
     if shell
         && (!choice.shell

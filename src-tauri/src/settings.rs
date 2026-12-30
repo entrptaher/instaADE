@@ -24,6 +24,12 @@ const STEPS_DONE: &str = "stepsDone";
 /// Every write goes through the caller's gate, right when it happens: a change of a flow whose
 /// account has changed since is not written, and that is not an error.
 pub trait SettingsStore: Send + Sync {
+    fn workspace(&self, _user: i64) -> Option<String> {
+        None
+    }
+    fn save_workspace(&self, _user: i64, _org: &str, _gate: &dyn Gate) -> Result<(), String> {
+        Ok(())
+    }
     /// Keeps that `user` put off the GitHub sign-in on sandbox `id`.
     fn add_github_later(&self, user: i64, id: &str, gate: &dyn Gate) -> Result<(), String>;
     /// Drops the entries of `user` whose sandbox `listed` (the whole machine list) does not
@@ -228,6 +234,28 @@ impl FileSettings {
 }
 
 impl SettingsStore for FileSettings {
+    fn workspace(&self, user: i64) -> Option<String> {
+        let _guard = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        self.read()
+            .ok()?
+            .get("workspaces")?
+            .get(user.to_string())?
+            .as_str()
+            .map(str::to_owned)
+    }
+
+    fn save_workspace(&self, user: i64, org: &str, gate: &dyn Gate) -> Result<(), String> {
+        self.edit(gate, |map| {
+            let workspaces = map
+                .entry("workspaces")
+                .or_insert_with(|| Value::Object(Map::new()))
+                .as_object_mut()
+                .ok_or_else(|| self.unreadable("Invalid workspace preferences"))?;
+            workspaces.insert(user.to_string(), Value::from(org));
+            Ok((true, ()))
+        })
+    }
+
     fn add_github_later(&self, user: i64, id: &str, gate: &dyn Gate) -> Result<(), String> {
         self.change(gate, |later| {
             let added = later
@@ -688,6 +716,23 @@ mod tests {
             assert!(store.prune_steps_done(7, &set(&[]), &Open).is_err());
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
+    }
+
+    #[test]
+    fn workspaces_survive_restart_per_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let settings = FileSettings::new(path.clone());
+        settings
+            .save_workspace(1, "team", &crate::gate::Open)
+            .unwrap();
+        settings
+            .save_workspace(2, "personal", &crate::gate::Open)
+            .unwrap();
+        let again = FileSettings::new(path);
+        assert_eq!(again.workspace(1).as_deref(), Some("team"));
+        assert_eq!(again.workspace(2).as_deref(), Some("personal"));
+        assert_eq!(again.workspace(3), None);
     }
 
     #[test]

@@ -65,14 +65,21 @@ export default function NewSandbox({ state, run, mode, onConnect, onCreate, onBa
   const sizeId = useId();
   const [name, setName] = useState("");
   const [fromSnapshot, setFromSnapshot] = useState(false);
-  // What the user picked. Until then (or once it leaves the list) the default applies:
-  // the first ready snapshot, the plan's first size, the default auto sleep.
+  const [template, setTemplate] = useState("agent-browser");
+  const [workspace] = useState(state.orgId);
+  const [confirm, setConfirm] = useState("");
+  const templates = state.linuxTemplates ?? [];
+  const workspaceName = state.orgs.find((o) => o.id === state.orgId)?.name;
+  // Refresh must never silently substitute a different source or size.
   const [pickedSnapshot, setPickedSnapshot] = useState("");
   const [pickedSize, setPickedSize] = useState("");
   const [pickedSleep, setPickedSleep] = useState<number | null>(null);
 
-  const snapshotId = state.snapshots.some((s) => s.id === pickedSnapshot) ? pickedSnapshot : (state.snapshots[0]?.id ?? "");
-  const size = state.sizes.find((z) => z.label === pickedSize) ?? state.sizes[0];
+  const snapshotId = state.snapshots.some((s) => s.id === pickedSnapshot) ? pickedSnapshot : "";
+  const size = pickedSize ? state.sizes.find((z) => z.label === pickedSize) : state.sizes[0];
+  const validSource = fromSnapshot ? !!snapshotId : template === "agent-browser" || templates.includes(template);
+  const stale = workspace !== state.orgId || !workspace;
+  const validSleep = free || pickedSleep === null || state.sleepChoices.some((s) => s.seconds === pickedSleep);
   const sleep =
     pickedSleep !== null && state.sleepChoices.some((c) => c.seconds === pickedSleep) ? pickedSleep : defaultSleep(state.sleepChoices);
   const working = state.progress !== null && state.progress.step !== "done" && !state.progress.error;
@@ -86,29 +93,43 @@ export default function NewSandbox({ state, run, mode, onConnect, onCreate, onBa
     !working &&
     !failedWithSandbox &&
     (free || size !== undefined) &&
-    (!fromSnapshot || snapshotId !== "");
+    validSource && validSleep && !stale;
+  const choice = JSON.stringify([newName,workspace,fromSnapshot ? snapshotId : template,fromSnapshot,size?.label,sleep,free,mode]);
+  const review = !free && (sleep === 0 || (!fromSnapshot && template !== "agent-browser"));
+  const confirming = review && confirm === choice;
 
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (!canCreate) return;
-    // The free plan fixes size and sleep, so the app sends the plan's values.
+  const submit = (approved = false) => {
+    if (!canCreate || !workspace || (!free && !size)) return;
+    if (review && (!confirming || !approved)) {
+      setConfirm(choice);
+      return;
+    }
+    const selected = free ? {vcpus: 4, memMiB: 8192, label: FREE_SIZE} : size;
+    if (!selected) return;
     onCreate(
       {
         name: newName,
+        expectedOrg: workspace,
+        templateId: !fromSnapshot && template !== "agent-browser" ? template : undefined,
         snapshotId: fromSnapshot ? snapshotId : undefined,
-        vcpus: free ? 4 : size.vcpus,
-        memMiB: free ? 8192 : size.memMiB,
+        vcpus: selected.vcpus,
+        memMiB: selected.memMiB,
         autoSuspendAfterSeconds: free ? 1800 : sleep,
         ade: mode === "instabox" ? undefined : mode,
       },
-      free ? FREE_SIZE : size.label,
+      selected.label,
     );
   };
 
   return (
-    <form className="view-form" onSubmit={submit}>
+    <form className="view-form" onSubmit={(e: FormEvent) => { e.preventDefault(); submit(); }}>
       <div className="scroll">
         <div className="stack">
+          <div className="creation-context">
+            <strong className="ellipsis">{workspaceName || "Workspace"}</strong>
+            <span className="small muted ellipsis">{state.login}</span>
+          </div>
+          {stale && <p role="alert" className="small red">Workspace changed. Go back and reopen New sandbox.</p>}
           <div className="field">
             <label htmlFor="sb-name" className="section-label">
               Name
@@ -122,14 +143,22 @@ export default function NewSandbox({ state, run, mode, onConnect, onCreate, onBa
             </span>
             <div className="seg" role="group" aria-labelledby={fromId} style={cols(2)}>
               <button type="button" aria-pressed={!fromSnapshot} onClick={() => setFromSnapshot(false)}>
-                Standard Linux
+                {templates.length ? "Linux template" : "Standard Linux"}
               </button>
-              <button type="button" aria-pressed={fromSnapshot} disabled={state.snapshots.length === 0} onClick={() => setFromSnapshot(true)}>
+              <button type="button" aria-pressed={fromSnapshot} disabled={state.snapshots.length === 0} onClick={() => { setFromSnapshot(true); if (!pickedSnapshot) setPickedSnapshot(state.snapshots[0]?.id ?? ""); }}>
                 My snapshot
               </button>
             </div>
+            {!fromSnapshot && templates.length > 0 && (
+              <select aria-label="Linux template" className="select wide" value={validSource ? template : ""} onChange={(e) => setTemplate(e.target.value)}>
+                {!validSource && <option value="" disabled>Select another template</option>}
+                <option value="agent-browser">Standard Linux · agent-browser</option>
+                {templates.filter((id) => id !== "agent-browser").map((id) => <option key={id} value={id}>{id}</option>)}
+              </select>
+            )}
             {fromSnapshot && (
               <select aria-label="Snapshot" className="select wide" value={snapshotId} onChange={(e) => setPickedSnapshot(e.target.value)}>
+                {!snapshotId && <option value="" disabled>Select another snapshot</option>}
                 {state.snapshots.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -167,9 +196,10 @@ export default function NewSandbox({ state, run, mode, onConnect, onCreate, onBa
                 id="sb-sleep"
                 className="select"
                 disabled={free}
-                value={free ? "free" : sleep}
+                value={free ? "free" : validSleep ? sleep : ""}
                 onChange={(e) => setPickedSleep(Number(e.target.value))}
               >
+                {!validSleep && <option value="" disabled>Choose auto sleep</option>}
                 {free ? (
                   <option value="free">After 30 min</option>
                 ) : (
@@ -183,6 +213,8 @@ export default function NewSandbox({ state, run, mode, onConnect, onCreate, onBa
             </div>
           </div>
 
+          {!validSource && <p role="alert" className="small red">Your selected source is unavailable. Choose another to continue.</p>}
+          {(!validSleep || (!free && !size)) && <p role="alert" className="small red">Your plan options changed. Review the size and auto sleep.</p>}
           {info && <p className="info">{info}</p>}
 
           {state.progress && (
@@ -193,13 +225,19 @@ export default function NewSandbox({ state, run, mode, onConnect, onCreate, onBa
           )}
         </div>
       </div>
+      {confirming && <div className="create-review" role="status">
+        <strong>Create {newName} in {workspaceName}?</strong>
+        <span>{fromSnapshot ? state.snapshots.find((s) => s.id === snapshotId)?.name : template} · {size?.label}</span>
+        <span>{sleep === 0 ? "Auto sleep is off. Charges can continue while idle." : "Usage counts toward your workspace plan."}</span>
+        <button type="button" className="btn md primary" onClick={(e) => { if (e.detail < 2) submit(true); }}>Confirm creation</button>
+      </div>}
       <div className="foot actions">
-        <button type="button" className="btn md" onClick={onBack}>
-          Cancel
+        <button type="button" className="btn md" onClick={confirming ? () => setConfirm("") : onBack}>
+          {confirming ? "Edit" : "Cancel"}
         </button>
-        <button type="submit" className="btn md primary" disabled={!canCreate}>
+        {!confirming && <button type="submit" className="btn md primary" disabled={!canCreate}>
           Create sandbox
-        </button>
+        </button>}
       </div>
     </form>
   );
