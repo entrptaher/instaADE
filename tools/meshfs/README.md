@@ -5,7 +5,7 @@ A shared Linux directory for two trusted InstaBox sandboxes. Save a file in
 The operator laptop can disconnect after setup. This is a standalone CLI
 experiment. It does not modify the InstaADE desktop app or any agent's home.
 
-[Watch the two-box demo](evidence/demo.mp4) · [Watch a benchmark](evidence/bench.mp4) · [Measurements](evidence/README.md)
+[Watch the two-box demo](evidence/demo-guided.mp4) · [Watch a benchmark](evidence/bench-guided.mp4) · [Measurements](evidence/README.md)
 
 ## Try it
 

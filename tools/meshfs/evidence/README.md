@@ -1,8 +1,14 @@
 # Two live sandboxes · 30 December 2026
 
-[Working demo](demo.mp4) · [Recorded benchmark](bench.mp4) · [CLI guide](../README.md)
+[Working demo](demo-guided.mp4) · [Recorded benchmark](bench-guided.mp4) · [CLI guide](../README.md)
 
-The videos are silent, timed replays of real SSH output. The panels label the
+The guided editions include on-screen explanations and highlight the lines to follow.
+The original recordings are available with optional subtitle files.
+
+- [Original demo](demo.mp4) · [Demo subtitles](demo.srt)
+- [Original benchmark](bench.mp4) · [Benchmark subtitles](bench.srt)
+
+Both editions are silent, timed replays of real SSH output. The panels label the
 host A and peer B. Command prompts and captions are supplied by the demo
 driver. [Demo events](demo.json) and [benchmark events](bench.json) record
 arrival time in seconds, panel and line. Output buffering means the two

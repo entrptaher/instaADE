@@ -1,0 +1,34 @@
+1
+00:00:00,000 --> 00:00:03,000
+One box saves a small file. The timer stops
+when the other confirms every byte matches.
+
+2
+00:00:03,000 --> 00:00:06,200
+Orange shows the original volume.
+The “mesh” row shows MeshFS. Lower is faster.
+
+3
+00:00:06,200 --> 00:00:09,500
+MeshFS took just over a second here.
+The reader still got the correct file.
+
+4
+00:00:09,500 --> 00:00:13,500
+The boxes take turns writing and reading.
+“Bytes OK” means the contents matched.
+
+5
+00:00:13,500 --> 00:00:17,200
+Each box makes eight saves per method.
+Both new files and overwrites count.
+
+6
+00:00:17,200 --> 00:00:20,700
+Compare the median, or middle time,
+across both boxes for each method.
+
+7
+00:00:20,700 --> 00:00:23,700
+The median fell from 1,032 ms to 63 ms.
+All 32 saves passed the byte check.
