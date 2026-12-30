@@ -1,0 +1,207 @@
+[
+  [
+    0.0,
+    "a",
+    "$ meshfs status"
+  ],
+  [
+    0.066,
+    "a",
+    "Role: host"
+  ],
+  [
+    0.066,
+    "a",
+    "metadata active"
+  ],
+  [
+    0.066,
+    "a",
+    "gateway active"
+  ],
+  [
+    0.066,
+    "a",
+    "tunnel active"
+  ],
+  [
+    0.066,
+    "a",
+    "mount active"
+  ],
+  [
+    0.066,
+    "a",
+    "~/shared mounted"
+  ],
+  [
+    1.185,
+    "a",
+    "Ready for the peer"
+  ],
+  [
+    1.852,
+    "b",
+    "$ meshfs status"
+  ],
+  [
+    1.988,
+    "b",
+    "Role: peer"
+  ],
+  [
+    1.988,
+    "b",
+    "tunnel active"
+  ],
+  [
+    1.988,
+    "b",
+    "standby active"
+  ],
+  [
+    1.988,
+    "b",
+    "route active"
+  ],
+  [
+    1.988,
+    "b",
+    "mount active"
+  ],
+  [
+    1.988,
+    "b",
+    "~/shared mounted"
+  ],
+  [
+    1.988,
+    "b",
+    "Last data route: primary"
+  ],
+  [
+    3.169,
+    "b",
+    "$ meshfs watch . --once"
+  ],
+  [
+    3.267,
+    "b",
+    "Watching for changes"
+  ],
+  [
+    4.715,
+    "a",
+    "$ echo \"Hello from A\" > note.txt"
+  ],
+  [
+    5.679,
+    "b",
+    "created \"note.txt\""
+  ],
+  [
+    5.695,
+    "b",
+    "$ cat note.txt"
+  ],
+  [
+    5.826,
+    "b",
+    "Hello from A"
+  ],
+  [
+    7.003,
+    "b",
+    "$ echo \"Got it on B\" > reply.txt"
+  ],
+  [
+    7.631,
+    "a",
+    "$ cat reply.txt"
+  ],
+  [
+    7.631,
+    "a",
+    "Got it on B"
+  ],
+  [
+    9.364,
+    "a",
+    "$ ln note.txt also.txt"
+  ],
+  [
+    10.594,
+    "a",
+    "$ ls -i note.txt also.txt"
+  ],
+  [
+    10.594,
+    "a",
+    "1036 also.txt"
+  ],
+  [
+    10.594,
+    "a",
+    "1036 note.txt"
+  ],
+  [
+    10.735,
+    "b",
+    "$ flock -n lock echo acquired"
+  ],
+  [
+    11.317,
+    "a",
+    "$ flock lock bash -c \"touch locked; sleep 6\""
+  ],
+  [
+    12.206,
+    "b",
+    "Blocked while A holds the lock"
+  ],
+  [
+    12.206,
+    "b",
+    "$ cat also.txt"
+  ],
+  [
+    12.206,
+    "b",
+    "Hello from A"
+  ],
+  [
+    12.937,
+    "b",
+    "$ flock -w 10 lock echo acquired"
+  ],
+  [
+    16.729,
+    "b",
+    "acquired"
+  ],
+  [
+    17.174,
+    "a",
+    "Lock released"
+  ],
+  [
+    17.963,
+    "b",
+    "Demo finished"
+  ],
+  [
+    19.637,
+    "a",
+    "$ cat result.txt"
+  ],
+  [
+    19.637,
+    "a",
+    "Both directions verified"
+  ],
+  [
+    21.301,
+    "a",
+    "Demo finished"
+  ]
+]

@@ -1,0 +1,667 @@
+#!/usr/bin/env python3
+# MeshFS client for Debian Linux. One trusted workspace, one metadata authority.
+import argparse
+import asyncio
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess as sp
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+HOME = Path.home()
+BASE = HOME / ".local/share/meshfs"
+BIN = BASE / "bin"
+PKG = BASE / "packages/usr"
+VOLUME = Path("/insta_volume")
+SHARED = HOME / "shared"
+RECOVERY = HOME / "shared-recovery"
+CONFIG = BASE / "config.json"
+META = "redis://127.0.0.1:27341/0"
+DAV = "http://127.0.0.1:27342/"
+LOOP = "127.0.0.1"
+ROLES = {
+    "host": ["metadata", "gateway", "tunnel", "mount"],
+    "peer": ["tunnel", "standby", "route", "mount"],
+}
+NAME = re.compile(r"meshfs-[a-f0-9]{16}")
+KEY = re.compile(r"nodekey:[0-9a-f]{64}")
+
+
+def require(ok, reason):
+    if not ok:
+        raise SystemExit(reason)
+
+
+def atomic(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+
+
+def unit(name):
+    return f"meshfs@{name}.service"
+
+
+def system(*args):
+    sp.run(["systemctl", "--user", *args], check=True)
+
+
+def install_units():
+    units = HOME / ".config/systemd/user"
+    units.mkdir(parents=True, exist_ok=True)
+    atomic(
+        units / "meshfs@.service",
+        """[Unit]
+Description=MeshFS %i
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/bin/meshfs service %i
+Restart=always
+RestartSec=3
+TimeoutStopSec=30
+UMask=0077
+WorkingDirectory=%h/.local/share/meshfs
+
+[Install]
+WantedBy=default.target
+""",
+    )
+    system("daemon-reload")
+
+
+def run(*args):
+    os.execv(str(args[0]), list(map(str, args)))
+
+
+def ready(port):
+    try:
+        with socket.create_connection((LOOP, port), 0.6):
+            return True
+    except OSError:
+        return False
+
+
+def wait_for(predicate, label, timeout=60):
+    limit = time.monotonic() + timeout
+    while not predicate():
+        require(
+            time.monotonic() < limit,
+            f"Timed out waiting for {label}. Check meshfs status.",
+        )
+        time.sleep(0.25)
+
+
+def settings():
+    require(CONFIG.exists(), "Run meshfs init or meshfs join first.")
+    cfg = json.loads(CONFIG.read_text())
+    require(NAME.fullmatch(cfg["name"]), "Invalid volume name")
+    require(
+        cfg["machine"] == machine(),
+        "Machine identity changed. Pair this machine separately.",
+    )
+    return cfg
+
+
+def machine():
+    return hashlib.sha256(
+        (Path("/etc/machine-id").read_text() + socket.gethostname()).encode()
+    ).hexdigest()
+
+
+def blocks(cfg):
+    return VOLUME / ("." + cfg["name"]) / "blocks"
+
+
+def require_volume(cfg):
+    path = blocks(cfg)
+    require(
+        VOLUME.is_mount()
+        and not path.parent.is_symlink()
+        and not path.is_symlink()
+        and path.is_dir(),
+        "Missing or unsafe backing volume",
+    )
+
+
+def prepare(path):
+    require(not path.is_symlink(), "Mount path cannot be a symlink")
+    path.mkdir(mode=0o700, exist_ok=True)
+    require(
+        not path.is_mount() and not any(path.iterdir()),
+        "Mountpoint is busy or nonempty",
+    )
+
+
+def secret_env(cfg):
+    return dict(os.environ, META_PASSWORD=cfg["metadata"], GOMAXPROCS="2")
+
+
+def mount(path, meta, *options):
+    prepare(path)
+    run(
+        BIN / "juicefs",
+        "mount",
+        "--no-usage-report",
+        "--no-syslog",
+        "--backup-meta",
+        "0",
+        "--buffer-size",
+        "64M",
+        "--cache-size",
+        "48",
+        "--cache-dir",
+        BASE / ("cache-" + path.name),
+        "--attr-cache",
+        "0",
+        "--entry-cache",
+        "0",
+        "--dir-entry-cache",
+        "0",
+        *options,
+        meta,
+        path,
+    )
+
+
+async def pipe(reader, writer):
+    while chunk := await reader.read(65536):
+        writer.write(chunk)
+        await writer.drain()
+    if writer.can_write_eof():
+        writer.write_eof()
+
+
+async def primary_available():
+    # The forwarded TCP listener itself stays up even when the origin is down.
+    # Confirm a response from the authenticated HTTP service behind it.
+    reader, writer = await asyncio.open_connection(LOOP, 27344)
+    try:
+        writer.write(b"HEAD / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        await writer.drain()
+        return (await reader.readline()).startswith(b"HTTP/1.1 401 ")
+    finally:
+        writer.close()
+
+
+class Router:
+    def __init__(self):
+        self.port = 27344
+        self.checked = 0
+        self.lock = asyncio.Lock()
+
+    async def choose(self):
+        async with self.lock:
+            if time.monotonic() - self.checked > 0.5:
+                try:
+                    ok = await asyncio.wait_for(primary_available(), 1.5)
+                except (TimeoutError, OSError):
+                    ok = False
+                self.port = 27344 if ok else 27345
+                self.checked = time.monotonic()
+            return self.port
+
+    async def handle(self, reader, writer):
+        upstream = None
+        try:
+            port = await self.choose()
+            remote, upstream = await asyncio.open_connection(LOOP, port)
+            mode = "primary" if port == 27344 else "standby"
+            if not (BASE / "route").exists() or (BASE / "route").read_text() != mode:
+                atomic(BASE / "route", mode)
+            # Never replay a partially delivered request at a second endpoint.
+            tasks = [
+                asyncio.create_task(pipe(reader, upstream)),
+                asyncio.create_task(pipe(remote, writer)),
+            ]
+            _done, pending = await asyncio.wait(
+                tasks, return_when=asyncio.FIRST_COMPLETED
+            )
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+        except OSError:
+            self.checked = 0
+        finally:
+            if upstream:
+                upstream.close()
+            writer.close()
+
+    async def serve(self):
+        server = await asyncio.start_server(self.handle, LOOP, 27342)
+        async with server:
+            await server.serve_forever()
+
+
+def service(cfg, job):
+    require(job in ROLES[cfg["role"]] or job == "recovery", "Wrong role")
+    os.environ["GOMAXPROCS"] = "2"
+    if job == "metadata":
+        os.environ["LD_LIBRARY_PATH"] = str(PKG / "lib/x86_64-linux-gnu")
+        run(PKG / "bin/valkey-server", BASE / "valkey.conf")
+    if job in ("gateway", "standby"):
+        require_volume(cfg)
+        port = 27342 if job == "gateway" else 27345
+        os.environ.update(RCLONE_USER="meshfs", RCLONE_PASS=cfg["dav"])
+        run(
+            PKG / "bin/rclone",
+            "serve",
+            "webdav",
+            blocks(cfg),
+            "--config",
+            "/dev/null",
+            "--addr",
+            f"{LOOP}:{port}",
+            "--dir-cache-time",
+            "0s",
+            "--vfs-cache-mode",
+            "off",
+        )
+    if job == "tunnel":
+        if cfg["role"] == "host":
+            os.environ["TAILCAT_ADDR_FILE"] = str(BASE / "endpoint")
+            run(
+                BIN / "tailcat",
+                "serve",
+                "--key=" + str(BASE / "host.private.json"),
+                "--allow=" + (",".join(cfg["peers"]) or "none"),
+                "27341",
+                "27342",
+            )
+        run(
+            BIN / "tailcat",
+            "forward",
+            "--key=" + str(BASE / "client.private.json"),
+            "--bind=" + LOOP,
+            cfg["endpoint"],
+            "27341",
+            "27344:27342",
+        )
+    if job == "route":
+        asyncio.run(Router().serve())
+    if job == "mount":
+        require_volume(cfg)
+        os.environ["META_PASSWORD"] = cfg["metadata"]
+        wait_for(lambda: ready(27341) and ready(27342), "database and storage")
+        mount(SHARED, META)
+    if job == "recovery":
+        require_volume(cfg)
+        mount(
+            RECOVERY,
+            "sqlite3://" + str(BASE / "restore-store" / "meta.db"),
+            "--read-only",
+            "--no-bgjob",
+        )
+
+
+def owned_mount(path, cfg):
+    if path.is_symlink() or not path.is_mount():
+        return False
+    source = sp.run(
+        ["findmnt", "-rn", "-o", "FSTYPE,SOURCE", "-M", path],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    return source.returncode == 0 and source.stdout.split() == [
+        "fuse.juicefs",
+        "JuiceFS:" + cfg["name"],
+    ]
+
+
+def detach(path, cfg):
+    if path.is_mount():
+        require(owned_mount(path, cfg), "Refusing to unmount a different filesystem")
+        sp.run(["fusermount3", "-u", path], check=True)
+
+
+def start(cfg):
+    require_volume(cfg)
+    system("enable", "--now", *map(unit, ROLES[cfg["role"]]))
+    wait_for(lambda: owned_mount(SHARED, cfg), "JuiceFS")
+    print("Mounted ~/shared")
+
+
+def stop(cfg):
+    for path, job in [(RECOVERY, "recovery"), (SHARED, "mount")]:
+        detach(path, cfg)
+        system("stop", unit(job))
+    system("disable", "--now", *map(unit, ROLES[cfg["role"]]))
+
+
+def init():
+    require(not CONFIG.exists(), "Already configured")
+    require(VOLUME.is_mount(), "InstaBox volume missing")
+    prepare(SHARED)
+    cfg = {
+        "role": "host",
+        "machine": machine(),
+        "name": "meshfs-" + secrets.token_hex(8),
+        "peers": [],
+        "metadata": secrets.token_hex(32),
+        "dav": secrets.token_hex(32),
+    }
+    require(not any(ready(n) for n in (27341, 27342)), "MeshFS ports in use")
+    path = blocks(cfg)
+    path.parent.mkdir()
+    path.mkdir()
+    (BASE / "db").mkdir(exist_ok=True)
+    sp.run(
+        [
+            BIN / "tailcat",
+            "genkey",
+            "--fixed-region",
+            "--key=" + str(BASE / "host.private.json"),
+        ],
+        check=True,
+        stdout=sp.DEVNULL,
+    )
+    atomic(
+        BASE / "valkey.conf",
+        f"""bind {LOOP}
+port 27341
+protected-mode yes
+requirepass {cfg["metadata"]}
+dir "{BASE}/db"
+appendonly yes
+appendfsync always
+maxmemory-policy noeviction
+""",
+    )
+    atomic(CONFIG, json.dumps(cfg))
+    install_units()
+    system("start", unit("metadata"), unit("gateway"))
+    wait_for(lambda: ready(27341) and ready(27342), "local services")
+    sp.run(
+        [
+            BIN / "juicefs",
+            "format",
+            "--storage",
+            "webdav",
+            "--bucket",
+            DAV,
+            "--trash-days",
+            "7",
+            META,
+            cfg["name"],
+        ],
+        check=True,
+        stdout=sp.DEVNULL,
+        env=dict(secret_env(cfg), ACCESS_KEY="meshfs", SECRET_KEY=cfg["dav"]),
+    )
+    start(cfg)
+
+
+def public_key():
+    require(not CONFIG.exists(), "Already paired")
+    path = BASE / "client.private.json"
+    if not path.exists():
+        key = sp.check_output(
+            [BIN / "tailcat", "genkey", "--client", "--key=" + str(path)], text=True
+        ).strip()
+        require(KEY.fullmatch(key), "Unexpected Tailcat key")
+        atomic(BASE / "client.pub", key)
+    print((BASE / "client.pub").read_text())
+
+
+def invite(cfg):
+    require(
+        cfg["role"] == "host" and not sys.stdout.isatty(),
+        "Pipe the invite directly to the joining machine",
+    )
+    key = sys.stdin.read(256).strip()
+    require(KEY.fullmatch(key), "Invalid public key")
+    if key not in cfg["peers"]:
+        cfg["peers"].append(key)
+        atomic(CONFIG, json.dumps(cfg))
+    ep = BASE / "endpoint"
+    ep.unlink(missing_ok=True)
+    system("restart", unit("tunnel"))
+    wait_for(lambda: ep.exists() and ep.stat().st_size > 0, "private endpoint")
+    print(
+        json.dumps(
+            dict(
+                endpoint=ep.read_text().strip(),
+                peer=key,
+                **{k: cfg[k] for k in ("metadata", "dav", "name")},
+            )
+        )
+    )
+
+
+def join():
+    require(not CONFIG.exists(), "Already configured")
+    cfg = json.load(sys.stdin)
+    require(
+        set(cfg) == {"endpoint", "peer", "name", "metadata", "dav"}
+        and cfg["peer"] == (BASE / "client.pub").read_text()
+        and NAME.fullmatch(cfg["name"])
+        and all(re.fullmatch("[0-9a-f]{64}", cfg[k]) for k in ("metadata", "dav"))
+        and re.fullmatch(r"[A-Za-z0-9_+.=-]+", cfg["endpoint"]),
+        "Invalid invite",
+    )
+    require(
+        not any(ready(n) for n in (27341, 27342, 27344, 27345)), "MeshFS ports in use"
+    )
+    wait_for(lambda: blocks(cfg).is_dir(), "shared block directory")
+    prepare(SHARED)
+    cfg.update(role="peer", machine=machine())
+    atomic(CONFIG, json.dumps(cfg))
+    install_units()
+    start(cfg)
+
+
+def checkpoint(cfg):
+    require_volume(cfg)
+    require(owned_mount(SHARED, cfg), "Start the live mount first")
+    directory = blocks(cfg).parent / "metadata"
+    require(not directory.is_symlink(), "Unsafe metadata directory")
+    directory.mkdir(exist_ok=True)
+    # Never place the database itself or connection credentials on the volume.
+    with tempfile.TemporaryDirectory(dir=BASE) as tmp:
+        f = Path(tmp) / "dump.json"
+        sp.run([BIN / "juicefs", "dump", META, f], env=secret_env(cfg), check=True)
+        data = json.loads(f.read_text())
+        info = data["Setting"]
+        require(info["Name"] == cfg["name"], "Wrong metadata store")
+        for key in ("KeyEncrypted", "SecretKey", "AccessKey", "SessionToken"):
+            info.pop(key, None)
+        info.update(Storage="file", Bucket=str(blocks(cfg)) + "/")
+        payload = json.dumps(data)
+        require(all(cfg[k] not in payload for k in ("dav", "metadata")), "Unsafe dump")
+        fname = "checkpoint-" + secrets.token_hex(6) + ".json"
+        sp.run(["sync", VOLUME], check=True)
+        with (directory / fname).open("x") as out:
+            out.write(payload)
+            out.flush()
+            os.fsync(out.fileno())
+        digest = hashlib.sha256(payload.encode()).hexdigest()
+        atomic(BASE / "last-checkpoint", f"{fname} {digest}\n")
+        print(fname, digest)
+
+
+def recover(cfg, name, digest):
+    require_volume(cfg)
+    if name is None and digest is None:
+        require(
+            (BASE / "last-checkpoint").is_file(),
+            "Provide the checkpoint filename and digest on first recovery.",
+        )
+        name, digest = (BASE / "last-checkpoint").read_text().split()
+    require(name and digest, "Pass both the filename and digest")
+    require(re.fullmatch(r"checkpoint-[a-f0-9]{12}\.json", name), "Invalid checkpoint")
+    prepare(RECOVERY)
+    system("stop", unit("recovery"))
+    source = blocks(cfg).parent / "metadata" / name
+    require(
+        not source.parent.is_symlink() and not source.is_symlink(), "Unsafe checkpoint"
+    )
+    payload = source.read_bytes()
+    require(
+        hashlib.sha256(payload).hexdigest() == digest, "Checkpoint checksum mismatch"
+    )
+    info = json.loads(payload)["Setting"]
+    require(
+        info["Name"] == cfg["name"]
+        and info["Storage"] == "file"
+        and info["Bucket"] == str(blocks(cfg)) + "/",
+        "Wrong checkpoint",
+    )
+    with tempfile.TemporaryDirectory(dir=BASE) as tmp:
+        # SQLite may still have committed pages in its WAL after JuiceFS exits.
+        # Move the whole directory with the database closed, never just its main file.
+        store = Path(tmp) / "store"
+        store.mkdir()
+        src, db = Path(tmp) / "restore.json", store / "meta.db"
+        src.write_bytes(payload)
+        sp.run([BIN / "juicefs", "load", "sqlite3://" + str(db), src], check=True)
+        dest = BASE / "restore-store"
+        if dest.exists():
+            require(
+                not dest.is_symlink() and not dest.is_mount(), "Unsafe recovery store"
+            )
+            shutil.rmtree(dest)
+        os.replace(store, dest)
+    system("start", unit("recovery"))
+    try:
+        wait_for(lambda: owned_mount(RECOVERY, cfg), "recovery mount")
+    except BaseException:
+        system("stop", unit("recovery"))
+        raise
+    atomic(BASE / "last-checkpoint", f"{name} {digest}\n")
+    print("Read-only view mounted at ~/shared-recovery")
+
+
+def snapshot(folder):
+    result = {}
+    for path in folder.iterdir():
+        if path.name in (".stats", ".config", ".accesslog", ".trash", ".control"):
+            continue
+        try:
+            s = path.lstat()
+            result[path.name] = (s.st_ino, s.st_mtime_ns, s.st_size, s.st_mode)
+        except FileNotFoundError:
+            continue
+    return result
+
+
+def settled(old, previous, current):
+    # Wait for two equal observations of each changed name. A busy file
+    # must not delay other names, including deletions in the same directory.
+    for k in sorted(old.keys() | current.keys()):
+        if previous.get(k) != current.get(k) or old.get(k) == current.get(k):
+            continue
+        kind = (
+            "deleted" if k not in current else "created" if k not in old else "updated"
+        )
+        if k in current:
+            old[k] = current[k]
+        else:
+            del old[k]
+        yield kind, k
+
+
+def watch(folder, once):
+    folder = folder.resolve()
+    require(
+        SHARED.is_mount() and folder.is_relative_to(SHARED.resolve()),
+        "Watch a directory under ~/shared",
+    )
+    old = snapshot(folder)
+    previous = old.copy()
+    print("Watching for changes", flush=True)
+    while SHARED.is_mount():
+        time.sleep(0.25)
+        current = snapshot(folder)
+        changes = list(settled(old, previous, current))
+        for kind, name in changes:
+            print(kind, json.dumps(name), flush=True)
+        if once and changes:
+            return
+        previous = current
+    raise SystemExit("Mount disappeared")
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(
+        description="MeshFS · one shared directory for trusted Linux sandboxes"
+    )
+    subs = parser.add_subparsers(dest="command", required=True)
+    for name in (
+        "init",
+        "key",
+        "invite",
+        "join",
+        "start",
+        "stop",
+        "status",
+        "checkpoint",
+        "close-recovery",
+    ):
+        subs.add_parser(name)
+    subs.add_parser("service").add_argument("job")
+    p = subs.add_parser("recover")
+    p.add_argument("filename", nargs="?")
+    p.add_argument("digest", nargs="?")
+    p = subs.add_parser("watch")
+    p.add_argument("folder", nargs="?", type=Path, default=SHARED)
+    p.add_argument("--once", action="store_true")
+    args = parser.parse_args()
+    cmd = args.command
+    if cmd == "init":
+        return init()
+    if cmd == "key":
+        return public_key()
+    if cmd == "join":
+        return join()
+    cfg = settings()
+    if cmd == "service":
+        return service(cfg, args.job)
+    if cmd == "start":
+        return start(cfg)
+    if cmd == "stop":
+        return stop(cfg)
+    if cmd == "invite":
+        return invite(cfg)
+    if cmd == "checkpoint":
+        return checkpoint(cfg)
+    if cmd == "recover":
+        return recover(cfg, args.filename, args.digest)
+    if cmd == "close-recovery":
+        detach(RECOVERY, cfg)
+        return system("stop", unit("recovery"))
+    if cmd == "watch":
+        require(owned_mount(SHARED, cfg), "Start the live mount first")
+        return watch(args.folder, args.once)
+    if cmd == "status":
+        print("Role:", cfg["role"])
+        for job in ROLES[cfg["role"]]:
+            state = sp.run(
+                ["systemctl", "--user", "is-active", unit(job)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            print(job, state.stdout.strip())
+        print("~/shared", "mounted" if owned_mount(SHARED, cfg) else "offline")
+        if owned_mount(RECOVERY, cfg):
+            print("~/shared-recovery mounted read-only")
+        if cfg["role"] == "peer" and (BASE / "route").exists():
+            print("Last data route:", (BASE / "route").read_text())
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
