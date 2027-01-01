@@ -1,0 +1,58 @@
+name: Count one test
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  count:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: main
+            repository: InsForge/instaADE
+            ref: 31449fa0b2720ced740f5bb4da858331c901d01e
+          - name: branch
+            repository: entrptaher/instaADE
+            ref: e2ed3986509bacc03cab2523703f6fc82e211ba8
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.ref }}
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev patchelf
+      - run: bun install --frozen-lockfile && bun run build
+      - run: cargo test --lib --no-run
+        working-directory: src-tauri
+      - name: The one test, 30 times
+        working-directory: src-tauri
+        run: |
+          pass=0; fail=0
+          for i in $(seq 30); do
+            if cargo test --lib ade::paradev::tests::a_session_the_host_cannot_make_says_why -- --exact > one.log 2>&1 && grep -q "1 passed" one.log
+            then pass=$((pass+1)); else fail=$((fail+1)); grep -A6 "panicked at" one.log || tail -20 one.log; fi
+          done
+          echo "COUNT alone pass=$pass fail=$fail"
+      - name: The whole library test run, 30 times
+        working-directory: src-tauri
+        run: |
+          pass=0; fail=0; target=0
+          for i in $(seq 30); do
+            if cargo test --lib > all.log 2>&1
+            then pass=$((pass+1))
+            else
+              fail=$((fail+1))
+              echo "--- run $i"; grep -E "test result|\.\.\. FAILED" all.log; grep -A6 "panicked at" all.log | head -40
+              if grep -q "a_session_the_host_cannot_make_says_why \.\.\. FAILED" all.log; then target=$((target+1)); fi
+            fi
+          done
+          echo "COUNT suite runs_pass=$pass runs_fail=$fail runs_with_the_test_failed=$target"
